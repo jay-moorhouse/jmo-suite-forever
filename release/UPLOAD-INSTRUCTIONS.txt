@@ -38,7 +38,8 @@ If that lookup is ambiguous, optionally set CF_GAME_VERSION_IDS to comma-separat
 numeric IDs from CurseForge's game/versions API. These are not TOC interface numbers.
 
 Never paste your token into chat, Lua source, a repository file, or the addon ZIP.
-The publishing job exposes the token only to the final CurseForge upload step.
+The token is exposed only to the read-only CurseForge connection check on main
+and the final upload step on the publish branch; addon tests never receive it.
 
 NORMAL UPDATES
 

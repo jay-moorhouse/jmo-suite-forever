@@ -32,6 +32,13 @@ jobs:
       - name: Test publisher without uploading
         shell: pwsh
         run: ./tests/publishing.ps1
+      - name: Check CurseForge connection without uploading
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          CURSEFORGE_API_TOKEN: ${{ secrets.CURSEFORGE_API_TOKEN }}
+          CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
+        run: ./release/Test-CurseForgeConnection.ps1
       - uses: actions/upload-artifact@v7
         with:
           name: JmoSuite-${{ github.sha }}

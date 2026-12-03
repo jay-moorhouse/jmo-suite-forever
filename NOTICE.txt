@@ -1,0 +1,10 @@
+Jmo Suite source code is provided under the MIT License in LICENSE.txt.
+
+DRSpells.lua and WellFedItems.lua contain spell/item facts derived from WoW Forever
+client build 1.60.1.71091 using the public DB2 table exports at https://wago.tools/db2.
+Their generation scripts and source comments document the relevant tables.
+
+Blizzard UI textures are referenced through in-game paths and loaded from the user's
+game client; the referenced Blizzard texture files are not bundled in this archive.
+World of Warcraft and Blizzard names and assets belong to their respective owners.
+This is an independent addon and is not affiliated with or endorsed by Blizzard.

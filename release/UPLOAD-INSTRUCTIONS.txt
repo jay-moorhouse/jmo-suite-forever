@@ -1,0 +1,63 @@
+UPLOAD THE CURRENT ADDON TO CURSEFORGE
+
+1. Open https://authors.curseforge.com and select the Jmo Suite project.
+2. Open Files, then Upload File (the wording may be Upload files).
+3. In the Windows file picker, paste this entire path into File name and press Open:
+   E:\Blizzard\World of Warcraft\_forever_\Interface\AddOns\JmoSuite\dist\JmoSuite-2.19.0.zip
+4. Set display name to Jmo Suite 2.19.0.
+5. Select the WoW Forever game flavor and the compatible version (Interface 16001 = 1.60.1).
+6. Choose Release for normal CurseForge app updates.
+7. Paste the text from dist/JmoSuite-2.19.0-changelog.txt into Changelog.
+8. Submit/upload. CurseForge will process/review the file before it becomes available.
+
+Upload the finished ZIP, not the entire AddOns folder and not a ZIP containing tests.
+The ready ZIP already contains the correctly named JmoSuite folder and MIT license.
+CurseForge instructions: https://support.curseforge.com/support/solutions/articles/9000197241-creating-and-submitting-a-project
+
+AUTOMATE FUTURE RELEASES THROUGH GITHUB
+
+The repository root must be the contents of the JmoSuite folder, including:
+  JmoSuite.toc, Core.lua, other runtime files, LICENSE.txt, README.txt,
+  .github/workflows/, release/, and tests/.
+Do not put an extra JmoSuite directory inside the repository root.
+The CurseForge ZIP still has its required JmoSuite/ root; the build script creates it.
+Do not commit dist/, node_modules/, credentials, or your WoW WTF settings.
+
+Create/use a GitHub repository, then provide its URL to Codex so the source can be pushed.
+Allow the connected Codex GitHub app access to that repository if it does not appear.
+
+ONE-TIME REPOSITORY SETTINGS
+
+In the GitHub repository, open Settings > Secrets and variables > Actions.
+Secrets tab: create CURSEFORGE_API_TOKEN with an author upload token from CurseForge.
+Variables tab: create CF_PROJECT_ID containing the numeric CurseForge project ID.
+The numeric project ID is shown in the project dashboard/overview; it is not jmo-suite.
+
+The publisher queries CurseForge for the supported game-version ID matching the TOC.
+If that lookup is ambiguous, optionally set CF_GAME_VERSION_IDS to comma-separated
+numeric IDs from CurseForge's game/versions API. These are not TOC interface numbers.
+
+Never paste your token into chat, Lua source, a repository file, or the addon ZIP.
+The publishing job exposes the token only to the final CurseForge upload step.
+
+NORMAL UPDATES
+
+1. Ask Codex to make and test a change.
+2. Bump JmoSuite.toc's Version and add matching notes at the top of release/notes.json.
+3. Push/merge the source to main. GitHub builds/tests it and saves downloadable ZIP artifacts.
+4. Test locally using /reload and confirm to Codex that this version may be published.
+   After confirmation, Codex advances the publish branch to the tested commit.
+   That push builds, tests, verifies, and uploads the ZIP to CurseForge.
+   A matching version tag such as v2.19.1 is an alternative publishing trigger.
+5. Users install the processed release through CurseForge; the next login shows update notes once.
+
+Only publish-branch pushes and version tags publish. Main commits and pull requests
+never publish. Codex must obtain your confirmation before either publishing trigger.
+CurseForge moderation still applies. Credentials and a destination repository must
+be configured before publishing works; these local files have not published anything.
+
+Local build: ./release/Build-Release.ps1
+Local verification: ./release/Test-Package.ps1
+Local upload of existing tested ZIP: ./release/Publish-CurseForge.ps1 -ProjectId YOUR_PROJECT_ID
+
+API reference: https://support.curseforge.com/support/solutions/articles/9000197321-curseforge-upload-api

@@ -1,0 +1,42 @@
+name: Check addon
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install Lua test runtime
+        run: npm install --no-save --ignore-scripts fengari@0.1.5
+      - name: Build release package
+        shell: pwsh
+        run: ./release/Build-Release.ps1
+      - name: Run addon regression checks
+        run: node tests/run-taint-tests.js fengari --benchmark
+      - name: Verify release archive
+        shell: pwsh
+        run: ./release/Test-Package.ps1
+      - name: Test publisher without uploading
+        shell: pwsh
+        run: ./tests/publishing.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: JmoSuite-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/*-changelog.txt
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,9 @@
+Jmo Suite 2.19.0
+
+- Initial public package of Jmo Suite for WoW Forever, licensed under MIT.
+- Customize the dark UI, UI opacity, minimap and nameplate features through /jmo.
+- Move and resize the mana/rage bar with /jmo mana; layouts save separately per character, with a matching drinking countdown above mana.
+- Choose buff, food, campfire, tracking, weapon stone and mage reagent reminders; /jmo snooze pauses reminders for five minutes.
+- Track diminishing returns beneath enemy nameplates with thin borders. /jmo dr lists size, offset and preview commands; grey ~ timers are estimates.
+- Use /jmo macros for help/harm macros and /swing to toggle the built-in swing timer.
+- What's New appears once per account after an update and includes skipped releases. /jmo changes reopens the notes.

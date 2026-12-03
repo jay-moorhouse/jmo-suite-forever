@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="JMOSUITE_TOGGLE_FRIENDLY_STYLE" header="JMOSUITE" category="ADDONS">
+        JmoSuite_ToggleFriendlyPlateStyle();
+    </Binding>
+</Bindings>

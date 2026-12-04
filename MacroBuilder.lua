@@ -8,7 +8,7 @@ local function AttachSpellbookButton()
     if spellbookButton or InCombatLockdown() then return end
     local book = PlayerSpellsFrame and PlayerSpellsFrame.SpellBookFrame or SpellBookFrame
     if not book or (Suite.CanChangeRegion and not Suite.CanChangeRegion(book)) then return end
-    spellbookButton = CreateFrame("Button", "JmoSuiteSpellbookMacrosButton", book, "UIPanelButtonTemplate")
+    spellbookButton = Suite.CreateButton("JmoSuiteSpellbookMacrosButton", book)
     spellbookButton:SetSize(170, 24)
     spellbookButton:SetPoint("BOTTOMLEFT", book, "BOTTOMLEFT", 24, 18)
     spellbookButton:SetText("Help / harm macros")
@@ -150,10 +150,8 @@ function Suite.OpenMacroBuilder()
     window:SetSize(500, 400)
     window:SetPoint("CENTER")
     window:SetFrameStrata("DIALOG")
-    window:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1})
-    window:SetBackdropColor(0.035, 0.035, 0.035, 1)
-    window:SetBackdropBorderColor(0.5, 0.5, 0.5, 1)
-    UISpecialFrames[#UISpecialFrames + 1] = "JmoSuiteMacroBuilder"
+    Suite.StylePanel(window)
+    Suite.PrepareWindow(window, "JmoSuiteMacroBuilder")
     local function Text(value, y, font)
         local text = window:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
         text:SetPoint("TOPLEFT", 20, y)
@@ -166,7 +164,7 @@ function Suite.OpenMacroBuilder()
     Text("Alt: helpful spell on yourself. Friendly target: helpful spell. Otherwise: harmful spell. Uses your highest learned ranks.", -52)
     local function Field(label, y, maxLetters)
         Text(label, y)
-        local box = CreateFrame("EditBox", nil, window, "InputBoxTemplate")
+        local box = Suite.CreateEditBox(nil, window)
         box:SetSize(318, 24)
         box:SetPoint("TOPLEFT", 26, y - 20)
         box:SetAutoFocus(false)
@@ -210,10 +208,11 @@ function Suite.OpenMacroBuilder()
         status:SetText("Loaded. Change either spell and click Create / update.")
     end
     local function Button(label, x, y, width, callback)
-        local button = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+        local button = Suite.CreateButton(nil, window)
         button:SetSize(width, 24)
         button:SetPoint("TOPLEFT", x, y)
         button:SetText(label)
+        if label == "Create / update" then Suite.StylePrimaryButton(button) end
         button:SetScript("OnClick", callback)
         return button
     end

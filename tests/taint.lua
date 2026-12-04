@@ -69,10 +69,17 @@ local function Object(kind, parent, foreign)
         return (lines + 1) * 14
     end
     function object:SetSize() Writable(self) end
+    function object:SetChecked(v) self.checked=v end
+    function object:GetChecked() return self.checked end
+    function object:SetAttribute(key, value) Writable(self); self.attributes = self.attributes or {}; self.attributes[key] = value end
+    function object:RegisterForClicks(...) Writable(self); self.clicks = {...} end
+    function object:SetFrameStrata() Writable(self) end
+    function object:SetClampedToScreen() Writable(self) end
+    function object:EnableMouse(value) Writable(self); self.mouse = value end
     function object:SetJustifyH() end
     function object:SetScrollChild() end
     function object:SetAllPoints() Writable(self) end
-    function object:SetPoint() Writable(self) end
+    function object:SetPoint(...) Writable(self); self.point = {...} end
     function object:ClearAllPoints() Writable(self) end
     function object:SetClipsChildren() Writable(self) end
     function object:Show() Writable(self); self.shown = true end
@@ -114,12 +121,18 @@ local function Object(kind, parent, foreign)
     if parent and kind ~= "Texture" and kind ~= "FontString" then parent.children[#parent.children + 1] = object end
     return object
 end
-function CreateFrame(kind, name, parent)
+function CreateFrame(kind, name, parent, template)
     if parent then Writable(parent); createdChildren = createdChildren + 1 end
     local frame = Object(kind or "Frame", parent, false)
     frame.name = name
+    if kind == "CheckButton" then frame.Text=Object("FontString",frame,false) end
+    if template and template:find("Secure") then frame.protected = true end
     frames[#frames + 1] = frame
     return frame
+end
+function RegisterStateDriver(frame, state, condition)
+    Check(not combat and state == "combat" and condition == "[combat] hide; show", "invalid reminder combat driver")
+    frame.combatHide = true
 end
 function hooksecurefunc(target, name, callback)
     if type(target) == "string" then callback, name, target = name, target, _G end
@@ -156,10 +169,19 @@ local function Flush()
     end
 end
 local function Event(event, ...)
+    if event == "PLAYER_REGEN_DISABLED" then
+        for _, frame in ipairs(frames) do if frame.combatHide then frame.shown = false end end
+    end
     for _, frame in ipairs(frames) do
         if frame.events[event] and frame.scripts.OnEvent then frame.scripts.OnEvent(frame, event, ...) end
     end
     Flush()
+end
+local function RegionText(frame, index)
+    local count = 0
+    for _, region in ipairs(frame.regions) do
+        if region.kind == "FontString" then count = count + 1; if count == index then return region.text end end
+    end
 end
 local function Load(name) assert(loadfile(directory .. "/" .. name))("JmoSuite", Suite) end
 SlashCmdList = {}
@@ -177,7 +199,9 @@ function FCF_OpenNewWindow() end
 function FCF_OpenTemporaryWindow() end
 function QuestInfo_Display() end
 function QuestMapFrame_ShowQuestDetails() end
+Load("UITheme.lua")
 Load("Core.lua")
+Load("Options.lua")
 local buffModule = loadfile(directory .. "/BuffState.lua")
 if buffModule then buffModule("JmoSuite", Suite) end
 Load("ReminderSnooze.lua")
@@ -238,8 +262,29 @@ local microButton = Object("Button", MicroMenu, true)
 local microSymbol = Object("Texture", microButton, true)
 microButton.regions = {microSymbol}
 function microButton:GetNormalTexture() return microSymbol end
+BuffFrame = Object("Frame", nil, true)
+DebuffFrame = Object("Frame", nil, true)
+local buffIconButton = Object("Button", BuffFrame, true)
+buffIconButton.Icon = buffIconButton:CreateTexture()
+local debuffIconButton = Object("Button", DebuffFrame, true)
+debuffIconButton.Icon = debuffIconButton:CreateTexture()
+debuffIconButton.DebuffBorder = debuffIconButton:CreateTexture()
+debuffIconButton.DebuffBorder.color = {0.8, 0.1, 0.1, 1}
+local function AuraRim(frame)
+    for _, region in ipairs(frame.regions) do
+        if region.texture == "Interface\\Buttons\\UI-Quickslot2" then return region end
+    end
+end
 Load("DarkTheme.lua")
+JmoSuiteDB.darkThemeAreas = {actions = false, auras = false, windows = false}
+JmoSuiteDB.darkThemeDarkness = 0
 features.darkTheme(true); Flush()
+Check(JmoSuiteDB.darkThemeAreas == nil and JmoSuiteDB.darkThemeDarkness == nil,
+    "obsolete customization was retained instead of applying the unified theme")
+Check(AuraRim(buffIconButton) and AuraRim(buffIconButton).color[1] == 0.25 and
+    AuraRim(debuffIconButton).color[1] == 0.25, "aura rims did not match action-bar darkness")
+Check(buffIconButton.Icon.color[1] == 1 and not debuffIconButton.Icon.desaturated and
+    debuffIconButton.DebuffBorder.color[1] == 0.25, "aura theme changed spell artwork or missed the native border")
 Check(microSymbol.color[1] == 1 and not microSymbol.desaturated,
     "micro-menu button symbols were darkened as action-button borders")
 Check(MicroMenu.Background.color[1] == 0.25, "micro-menu background lost dark styling")
@@ -259,11 +304,25 @@ Check(grayLabel.color[1] == 1 and grayLabel.color[2] == 1 and grayLabel.color[3]
 button:SetFormattedText("|cff000000%s|r", "Updated quest")
 Check(text.text == "|cffffffffUpdated quest|r", "native Button text update bypassed contrast correction")
 features.darkTheme(false); Flush()
+Check(AuraRim(buffIconButton).alpha == 0 and debuffIconButton.DebuffBorder.color[1] == 0.8,
+    "disabling aura theming did not remove custom rims and restore native borders")
 Check(stanceNormal.color[1] == 1 and StanceBar.BackgroundArtLeft.color[1] == 1, "stance artwork did not restore when disabled")
 Check(cast.Border.color[1] == 1 and cast.TextBorder.color[1] == 1, "cast-bar colors not restored")
 Check(text.text == "|cff000000Updated quest|r", "original quest text not restored")
 Check(text.color[1] == 0, "original font color not restored")
 Check(grayLabel.color[1] == 0.6, "original gray label color not restored")
+features.darkTheme(true); Flush()
+combat = true
+local newAura = Object("Button", BuffFrame, true)
+newAura.Icon = newAura:CreateTexture()
+newAura.protected, newAura.Icon.protected = true, true
+Event("UNIT_AURA", "player")
+Check(not AuraRim(newAura), "aura skin created textures on a protected combat-time button")
+combat = false; Event("PLAYER_REGEN_ENABLED")
+Check(AuraRim(newAura) and AuraRim(newAura).color[1] == 0.25, "combat-created buff was not themed after combat")
+features.darkTheme(false); Flush()
+Check(AuraRim(buffIconButton).alpha == 0 and debuffIconButton.DebuffBorder.color[1] == 0.8,
+    "master theme toggle failed to restore aura borders")
 features.darkTheme(true); Flush()
 combat = true; art.protected = true
 local before = writes
@@ -346,6 +405,8 @@ Check(marker.shown == false, "deferred marker removal was not retried")
 Check(manaMarker.shown == false, "personal resource mana marker ignored the feature toggle")
 
 -- Nameplate opacity hooks must not write back into protected native updates.
+MinimapCluster = Object("Frame", UIParent, true)
+Minimap = Object("Minimap", MinimapCluster, true); Minimap.protected = true
 Load("UIOpacity.lua")
 JmoSuiteDB.uiOpacity = 60
 combat = true; before = writes
@@ -353,6 +414,23 @@ Suite.InitializeOpacity(); Flush()
 Check(writes == before, "opacity setup wrote protected state in combat")
 combat = false; Event("PLAYER_REGEN_ENABLED")
 Check(plate.alpha == 1 and plate.ignore == true, "nameplate opacity not applied after combat")
+Check(UIParent.alpha == 0.6 and Minimap.ignore == true and Minimap.alpha == 1,
+    "UI fade reached native minimap terrain (indoor black-map regression)")
+Check(not MinimapCluster.ignore, "minimap fix unnecessarily exempted surrounding artwork")
+SlashCmdList.JMOSUITEOPACITY("reset")
+Check(UIParent.alpha == 1 and Minimap.ignore == false, "reset did not restore minimap alpha inheritance")
+combat = true; before = writes
+SlashCmdList.JMOSUITEOPACITY("45")
+Check(writes == before and UIParent.alpha == 1 and Minimap.ignore == false, "opacity shortcut changed protected minimap in combat")
+combat = false; Event("PLAYER_REGEN_ENABLED")
+Check(UIParent.alpha == 0.45 and Minimap.ignore == true, "minimap exemption was not applied after combat")
+SlashCmdList.JMOSUITEOPACITY("reset")
+Minimap:SetIgnoreParentAlpha(true)
+SlashCmdList.JMOSUITEOPACITY("60")
+SlashCmdList.JMOSUITEOPACITY("reset")
+Check(Minimap.ignore == true, "reset overwrote an existing minimap alpha exemption")
+Minimap:SetIgnoreParentAlpha(false)
+SlashCmdList.JMOSUITEOPACITY("60")
 combat = true; before = writes
 NativeHooks(plate, "SetAlpha", 0.5)
 Check(writes == before, "opacity hook changed a protected frame in combat")
@@ -368,6 +446,23 @@ Check(writes == before, "border hook wrote protected state in combat")
 combat = false; border.protected = false
 border:SetVertexColor(1, 1, 1, 1)
 Check(border.color[1] == 0 and border.color[2] == 0 and border.color[3] == 0, "native update lost black nameplate borders")
+-- The master switch restores native artwork/opacity and stops all styling hooks.
+plate.UnitFrame.castBar=Object("Frame",plate.UnitFrame,true)
+plate.UnitFrame.castBar.Border=Object("Texture",plate.UnitFrame.castBar,true)
+Suite.RefreshNameplateTheme(); Flush()
+Check(plate.UnitFrame.castBar.Border.color[1]==.25,"plate cast border was not themed")
+features.healthEdge(true); Flush()
+JmoSuiteDB.nameplateModifications=false
+Suite.RefreshNameplateBorders(); Suite.RefreshNameplateOpacity(); Suite.RefreshNameplateTheme(); Suite.RefreshNameplateHealthEdges(); Flush()
+Check(border.color[1]==1 and plate.alpha==.5 and plate.ignore==false,"master off failed to restore native border/opacity")
+Check(plate.UnitFrame.castBar.Border.color[1]==1,"master off left a nameplate cast-bar theme active")
+Check(not marker.shown and manaMarker.shown,"master off did not separate plate markers from personal mana markers")
+border:SetVertexColor(.3,.4,.5,1); plate:SetAlpha(.35)
+Check(border.color[1]==.3 and plate.alpha==.35,"disabled nameplate hooks kept overriding native updates")
+JmoSuiteDB.nameplateModifications=true
+Suite.RefreshNameplateBorders(); Suite.RefreshNameplateOpacity(); Suite.RefreshNameplateTheme(); Suite.RefreshNameplateHealthEdges(); Flush()
+Check(border.color[1]==0 and plate.alpha==1 and marker.shown,"master on failed to reapply nameplate changes")
+features.healthEdge(false); Flush()
 plates = {}
 
 -- CVar writes are deferred, rather than attempting a protected call in pcall.
@@ -389,7 +484,7 @@ combat = false; Event("PLAYER_REGEN_ENABLED")
 Check(values.nameplateShowFriendlyPlayers == "0", "original CVar not restored")
 
 -- Minimap shape and mask must change together, after combat.
-Minimap = Object("Frame", nil, true); Minimap.protected = true
+-- Reuse the same native widget so square/round mask changes retain its exemption.
 local round = function() return "ROUND" end
 GetMinimapShape = round
 local radiusUpdates = 0
@@ -409,6 +504,30 @@ combat = false; Event("PLAYER_REGEN_ENABLED")
 Check(GetMinimapShape == round and Minimap.mask == "round-mask", "round minimap not restored")
 Check(radiusUpdates > 0, "minimap icons not repositioned")
 
+-- Portrait combat badge owns its overlay, never a child of the protected player frame.
+local originalPlayerFrame = PlayerFrame
+PlayerFrame = Object("Frame", UIParent, true); PlayerFrame.protected = true
+PlayerFrame.PlayerFrameContainer = Object("Frame", PlayerFrame, true)
+PlayerFrame.PlayerFrameContainer.PlayerPortrait = Object("Texture", PlayerFrame.PlayerFrameContainer, true)
+Load("PortraitCombat.lua")
+combat = true; before = createdChildren
+features.portraitCombat(true)
+Check(createdChildren == before, "combat portrait setup created controls during combat")
+combat = false; Event("PLAYER_REGEN_ENABLED")
+local combatBadge
+for _, frame in ipairs(frames) do if frame.name == "JmoSuitePortraitCombat" then combatBadge = frame end end
+Check(combatBadge and combatBadge.parent == UIParent and not combatBadge.protected and not combatBadge.shown,
+    "portrait badge was attached to protected UI or shown outside combat")
+Check(combatBadge.point[2] == PlayerFrame.PlayerFrameContainer.PlayerPortrait,
+    "combat badge did not anchor to Forever's actual PlayerPortrait field")
+combat = true; before = createdChildren; Event("PLAYER_REGEN_DISABLED")
+Check(combatBadge.shown and createdChildren == before, "combat badge did not use its existing standalone overlay")
+Event("PLAYER_DEAD"); Check(not combatBadge.shown, "combat badge remained after death")
+Event("PLAYER_ALIVE"); Check(combatBadge.shown, "combat badge did not return on revival in combat")
+features.portraitCombat(false); Check(not combatBadge.shown, "portrait indicator ignored its toggle")
+combat = false; Event("PLAYER_REGEN_ENABLED")
+PlayerFrame = originalPlayerFrame
+
 -- Opening suite settings must defer the protected Settings API during combat.
 local settingsOpened = 0
 local settingsPanel
@@ -424,7 +543,7 @@ Settings = {
         if settingsPanel and settingsPanel.scripts.OnShow then settingsPanel.scripts.OnShow(settingsPanel) end
     end,
 }
-Suite.CreateOpacityOptions, Suite.CreateDarkThemeOptions = nil, nil
+Suite.CreateOpacityOptions = nil
 Event("ADDON_LOADED", "JmoSuite")
 if Suite.GetPlayerBuffs then Check(#settingsPanel.children == 0, "settings controls were built before opening the category") end
 combat = true; Suite.OpenOptions()
@@ -491,6 +610,10 @@ Check(not FoodNotice(), "ordinary food or food above player level triggered remi
 inventory = {1001, 1003}; Event("BAG_UPDATE_DELAYED")
 local notice = FoodNotice()
 Check(notice and notice.shown, "available buff food did not trigger reminder")
+local eat
+for _, frame in ipairs(frames) do if frame.name == "JmoSuiteEatButton" then eat = frame end end
+Check(eat and eat.protected and eat.attributes.type1 == "item" and eat.attributes.item1 == "item:1003",
+    "Eat button is not a secure action bound to the suggested food")
 auras = {{name = "Well Fed XP Boost"}}; Event("UNIT_AURA", "player")
 Check(not notice.shown, "reminder ignored existing Well Fed buff")
 auras = {{name = "Food"}}; Event("UNIT_AURA", "player")
@@ -508,8 +631,9 @@ Check(notice.shown, "reminder did not return after combat")
 inventory = {}; Event("BAG_UPDATE_DELAYED")
 Check(not notice.shown, "reminder remained after running out of food")
 inventory = {1004}; Event("BAG_UPDATE_DELAYED")
-Check(notice.shown and notice.regions[#notice.regions].text == "Different Area Fish",
+Check(notice.shown and RegionText(notice, 2) == "Different Area Fish",
     "different buff food was not discovered automatically")
+Check(eat.attributes.item1 == "item:1004", "Eat action retained an old food after inventory changed")
 inventory = {1005}; Event("BAG_UPDATE_DELAYED")
 Check(not notice.shown and itemData[1005].requested, "uncached item data was not requested")
 itemData[1005].loading = false; Event("GET_ITEM_INFO_RECEIVED", 1005)
@@ -530,7 +654,7 @@ level = 60
 for id in pairs(Suite.WellFedItems) do
     itemData[id] = itemData[id] or {name = "Known Food " .. id, level = 1}
     inventory = {id}; Event("BAG_UPDATE_DELAYED")
-    Check(notice.shown and notice.regions[#notice.regions].text == itemData[id].name,
+    Check(notice.shown and RegionText(notice, 2) == itemData[id].name,
         "known food was not detected by ID: " .. id)
 end
 level = 20
@@ -555,15 +679,35 @@ tracking = {{spellID = 2383, name = "Find Herbs", active = false, texture = 1360
 Event("MINIMAP_UPDATE_TRACKING")
 local trackingNotice = TrackingNotice()
 Check(trackingNotice and trackingNotice.shown, "inactive learned Find Herbs did not trigger reminder")
-Check(trackingNotice.regions[2].text == "Enable Find Herbs", "wrong tracking reminder label")
+Check(RegionText(trackingNotice, 1) == "Enable Find Herbs", "wrong tracking reminder label")
 tracking[1].active = true; Event("MINIMAP_UPDATE_TRACKING")
 Check(not trackingNotice.shown, "reminder ignored active tracking")
 tracking[2] = {spellID = 2580, name = "Find Minerals", active = false, texture = 136025}
 Event("SPELLS_CHANGED")
-Check(trackingNotice.shown and trackingNotice.regions[2].text == "Enable Find Minerals",
-    "learned inactive Find Minerals did not trigger reminder")
+Check(not trackingNotice.shown, "reminder requested minerals while herbs were already active")
+tracking[1].active, tracking[2].active = false, true; Event("MINIMAP_UPDATE_TRACKING")
+Check(not trackingNotice.shown, "reminder requested herbs while minerals were already active")
+tracking[2].active = false
 tracking[1].active = false; Event("MINIMAP_UPDATE_TRACKING")
-Check(trackingNotice.regions[3].text == "Find Herbs\nFind Minerals", "both missing tracking abilities were not listed")
+Check(trackingNotice.shown and RegionText(trackingNotice, 2) == "Find Herbs or Find Minerals", "tracking alternatives were not offered when both were off")
+local enableTracking
+for _, frame in ipairs(frames) do if frame.name == "JmoSuiteEnableTrackingButton" then enableTracking = frame end end
+local trackingWrites = 0
+C_Minimap.SetTracking = function(index, on)
+    Check(not combat and on == true, "tracking action changed in combat or switched a mode off")
+    for other, entry in ipairs(tracking) do entry.active = other == index end
+    trackingWrites = trackingWrites + 1
+end
+-- Menu order can change between showing the reminder and clicking it.
+tracking[1], tracking[2] = tracking[2], tracking[1]
+enableTracking.scripts.OnClick(); Flush()
+Check(trackingWrites == 1 and not trackingNotice.shown, "Enable must activate just one mutually exclusive tracking mode")
+Check(tracking[2].spellID==2383 and tracking[2].active, "Herbs button picked menu order instead of herb tracking")
+enableTracking.scripts.OnClick(); Flush()
+Check(trackingWrites == 1, "stale click switched tracking while one mode was already active")
+combat = true; enableTracking.scripts.OnClick(); Check(trackingWrites == 1, "Enable accepted combat click"); combat = false
+tracking[1].active, tracking[2].active = false, secret; Event("MINIMAP_UPDATE_TRACKING")
+Check(not trackingNotice.shown, "reminder assumed an unreadable tracking mode was off")
 tracking[1].active, tracking[2].active = secret, secret; Event("MINIMAP_UPDATE_TRACKING")
 Check(not trackingNotice.shown, "restricted tracking flags were used")
 tracking[1].active, tracking[2].active = false, false
@@ -606,8 +750,13 @@ Check(not ClassNotice(), "class reminder requested spells the character has not 
 learnedNames = {["Arcane Intellect"] = true, ["Frost Armor"] = true}
 Event("SPELLS_CHANGED")
 local classNotice = ClassNotice()
-Check(classNotice and classNotice.shown and classNotice.regions[3].text == "Intellect\nMage armor (any)",
+Check(classNotice and classNotice.shown and RegionText(classNotice, 2) == "Intellect\nMage armor (any)",
     "mage's learned higher-rank spell families were not discovered")
+local castBuff
+for _, frame in ipairs(frames) do if frame.name == "JmoSuiteClassBuffCastButton" then castBuff=frame end end
+Check(castBuff and castBuff.protected and castBuff.attributes.type1 == "spell" and
+    castBuff.attributes.unit == "player" and castBuff.attributes.spell1 == "Arcane Intellect",
+    "class action must cast a known rankless spell on the player")
 auras = {{name = "Arcane Brilliance", spellId = 23028}, {name = "Ice Armor", spellId = 7301}}
 Event("UNIT_AURA", "player")
 Check(not classNotice.shown, "equivalent group intellect or higher-rank armor was rejected")
@@ -617,7 +766,32 @@ for _, armor in ipairs({"Frost Armor", "Ice Armor", "Mage Armor", "Molten Armor"
     Check(not classNotice.shown, "any-armor reminder rejected " .. armor)
 end
 auras = {{name = "Arcane Intellect"}}; Event("UNIT_AURA", "player")
-Check(classNotice.shown and classNotice.regions[3].text == "Mage armor (any)", "missing armor not identified")
+Check(classNotice.shown and RegionText(classNotice, 2) == "Mage armor (any)", "missing armor not identified")
+Check(castBuff.attributes.spell1 == "Frost Armor", "class action did not advance after Intellect arrived")
+learnedNames["Ice Armor"]=true
+JmoSuiteCharDB.classBuffChoices[168]=nil
+Event("SPELLS_CHANGED")
+Check(castBuff.attributes.spell1 == "Ice Armor", "armor choice ignored a later learned variant")
+auras={{name="Arcane Intellect"},{name="Frost Armor"}}; Event("UNIT_AURA","player")
+auras={{name="Arcane Intellect"}}; Event("UNIT_AURA","player")
+Check(castBuff.attributes.spell1=="Frost Armor", "armor reminder forgot the player's last active choice")
+-- A higher rank may be learned even when both base-ID and name lookups fail.
+local previousAliases, previousKnown = Suite.IndicatorSpellAliases, C_SpellBook.IsSpellKnown
+Suite.IndicatorSpellAliases = {[168]={168,7300,7301}}
+spellNames[7301]="Frost Armor"
+learnedNames={}
+C_SpellBook.IsSpellKnown=function(id) return id==7301 end
+auras={{name="Frost Armor",spellId=7301}}; Event("SPELLS_CHANGED")
+Event("UNIT_AURA","player")
+Check(not classNotice.shown,"learned rank armor was treated as missing while active")
+auras={}; Event("UNIT_AURA","player")
+Check(classNotice.shown and RegionText(classNotice,2)=="Mage armor (any)" and
+    castBuff.attributes.spell1=="Frost Armor","removing higher-rank Frost Armor did not show its recast reminder")
+auras={{name="Frost Armor",spellId=7301}}; Event("UNIT_AURA","player")
+Check(not classNotice.shown,"reapplying Frost Armor did not clear its reminder")
+Suite.IndicatorSpellAliases, C_SpellBook.IsSpellKnown = previousAliases, previousKnown
+learnedNames={["Arcane Intellect"]=true,["Frost Armor"]=true}
+Event("SPELLS_CHANGED")
 auras = {{name = secret}}; Event("UNIT_AURA", "player")
 Check(not classNotice.shown, "class reminder inspected a restricted buff name")
 auras = {}; combat = true; Event("PLAYER_REGEN_DISABLED")
@@ -630,7 +804,8 @@ dead = false; Event("PLAYER_ALIVE")
 Check(classNotice.shown, "class reminder did not return after revival")
 playerClass = "PRIEST"; learnedNames = {["Power Word: Fortitude"] = true}
 Event("PLAYER_ENTERING_WORLD")
-Check(classNotice.shown and classNotice.regions[3].text == "Fortitude", "class change retained mage reminders")
+Check(classNotice.shown and RegionText(classNotice, 2) == "Fortitude", "class change retained mage reminders")
+Check(castBuff.attributes.spell1 == "Power Word: Fortitude", "class action retained an unlearned spell after class change")
 auras = {{name = "Prayer of Fortitude"}}; Event("UNIT_AURA", "player")
 Check(not classNotice.shown, "prayer buff did not satisfy Fortitude")
 auras = {}; Event("UNIT_AURA", "player"); features.classBuffReminder(false)
@@ -658,12 +833,12 @@ playerClass = "MAGE"; Event("SPELLS_CHANGED")
 Check(not MageNotice() and reagentReads == 0, "untrained mage got a reagent warning")
 learnedNames = {["Localized Teleport"] = true}; Event("SPELLS_CHANGED")
 local mageNotice = MageNotice()
-Check(mageNotice and mageNotice.shown and mageNotice.regions[3].text == "Rune of Teleportation",
+Check(mageNotice and mageNotice.shown and RegionText(mageNotice, 2) == "Rune of Teleportation",
     "teleport-only mage was asked for portal runes")
 learnedNames["Localized Portal"] = true; Event("SPELLS_CHANGED")
-Check(mageNotice.regions[3].text == "Rune of Teleportation\nRune of Portals", "both missing runes were not listed")
+Check(RegionText(mageNotice, 2) == "Rune of Teleportation\nRune of Portals", "both missing runes were not listed")
 reagentCounts[17031] = 1; Event("BAG_UPDATE_DELAYED")
-Check(mageNotice.shown and mageNotice.regions[3].text == "Rune of Portals", "one teleport rune did not clear its warning")
+Check(mageNotice.shown and RegionText(mageNotice, 2) == "Rune of Portals", "one teleport rune did not clear its warning")
 reagentCounts[17032] = 1; Event("BAG_UPDATE_DELAYED")
 Check(not mageNotice.shown, "restocking both runes left a warning")
 reagentCounts[17031] = 0; Event("BAG_UPDATE_DELAYED")
@@ -738,34 +913,14 @@ local function Progress(label)
             frame.regions[2].text:find(label, 1, true) then return frame.parent, frame end
     end
 end
-C_Spell.GetSpellDescription = function(id)
-    if id == 999 then return "If you eat for 10 seconds, you will become Well Fed." end
-    return "Restores health."
-end
-features.foodReminder(true); Flush()
-inventory = {}; auras = {{name = "Food", spellId = 999, duration = 30, expirationTime = 1025}}
-Event("BAG_UPDATE_DELAYED"); Event("UNIT_AURA", "player")
-local foodProgress, foodBar = Progress("Well Fed in 5s")
-Check(foodProgress and foodProgress.shown and foodBar.value == 5, "food countdown lost elapsed time or required another food in bags")
-progressClock = 1006; foodProgress.scripts.OnUpdate(foodProgress, 1)
-Check(foodBar.regions[2].text == "Waiting for buff...", "food countdown claimed ready without the buff")
-auras = {{name = "Well Fed", spellId = 19705}}; Event("UNIT_AURA", "player")
-Check(foodBar.regions[2].text == "Ready!", "confirmed Well Fed did not complete the bar")
-progressClock = 1009; foodProgress.scripts.OnUpdate(foodProgress, 3)
-Check(not foodProgress.shown and not foodProgress.scripts.OnUpdate, "completion display kept ticking")
-auras = {{name = "Food", spellId = 999, duration = 30, expirationTime = 1039}}; Event("UNIT_AURA", "player")
-auras = {}; Event("UNIT_AURA", "player")
-Check(not foodProgress.shown, "interrupted eating left a countdown")
-auras = {{name = "Food", spellId = 998, duration = 30, expirationTime = 1039}}; Event("UNIT_AURA", "player")
-Check(not foodProgress.shown, "plain food promised Well Fed")
-auras = {{name = "Food", spellId = 999, duration = secret, expirationTime = secret}}; Event("UNIT_AURA", "player")
-Check(not foodProgress.shown, "food progress used restricted timing")
-features.foodReminder(false)
+progressClock = 1009
 features.campReminder(true); Flush()
 auras = {{name = "Localized welcoming fire", spellId = 1289723, duration = 60, expirationTime = 1050}}
 Event("UNIT_AURA", "player")
 local campProgress, campBar = Progress("Camp Benefits in 41s")
 Check(campProgress and campProgress.shown and not campNotice.shown, "camp countdown ignored the localized aura or overlapped reminder")
+Check(campProgress.parent == UIParent and campProgress.point[1] == "TOP" and
+    campProgress.point[2] == UIParent, "active camp progress was placed inside the reminder window")
 auras = {}; Event("UNIT_AURA", "player")
 Check(not campProgress.shown, "interrupted camp countdown remained visible")
 auras = {{name = "Welcoming Campfire", spellId = 1229739, duration = 60, expirationTime = 1069}}; Event("UNIT_AURA", "player")
@@ -778,7 +933,7 @@ Check(campProgress.shown and campBar.regions[2].text == "Ready!", "camp buff did
 features.campReminder(false)
 Check(not campProgress.shown and not campProgress.scripts.OnUpdate, "disabled progress kept ticking")
 auras = {}; inventory = {1003}
-print("PASS: food/camp aura countdowns, last food item, interruption, confirmed completion, localization, restricted timing and combat resume.")
+print("PASS: campfire aura countdown, interruption, confirmed completion, localization and combat resume.")
 -- Clicking an actual reminder button pauses all four aura/tracking/food modules.
 local reminderClock, wake = 100000, nil
 function GetServerTime() return reminderClock end
@@ -793,10 +948,8 @@ tracking = {{spellID = 2580, name = "Find Minerals", active = false}}
 features.foodReminder(true); features.classBuffReminder(true); features.trackingReminder(true); features.campReminder(true)
 Flush()
 Check(notice.shown and classNotice.shown and trackingNotice.shown and campNotice.shown, "snooze fixtures were not visible")
-local snoozeButton
-for _, child in ipairs(notice.children) do if child.text == "Snooze all 5m" then snoozeButton = child end end
-Check(snoozeButton, "food reminder had no snooze button")
-snoozeButton.scripts.OnClick(); Flush()
+for _, child in ipairs(notice.children) do Check(child.text ~= "Snooze all 5m", "food reminder retained a duplicate snooze button") end
+Suite.SnoozeReminders(); Flush()
 Check(wake and wake.delay == 300 and not notice.shown and not classNotice.shown and not trackingNotice.shown and not campNotice.shown,
     "snooze button did not pause all reminders")
 local previousAuraReads = metrics.auraReads

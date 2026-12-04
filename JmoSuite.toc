@@ -2,24 +2,38 @@
 ## Title: Jmo Suite
 ## Notes: Dark UI, resource bars, buff reminders, and nameplate DR tracking for WoW Forever.
 ## Author: Jmo
-## Version: 2.19.0
+## Version: 2.20.0
 ## SavedVariables: JmoSuiteDB
 ## SavedVariablesPerCharacter: JmoSuiteCharDB
 ## OptionalDeps: BetterBlizzPlates, DFFriendlyNameplates
 ## X-License: MIT
 ## X-Website: https://www.curseforge.com/wow/addons/jmo-suite
 
+UITheme.lua
 Core.lua
+ReminderWindow.lua
+Options.lua
+QuickSetup.lua
+LootSparkles.lua
+JmoLayoutPreset.lua
+LayoutPreset.lua
+LootRollPosition.lua
 BuffState.lua
 ReminderSnooze.lua
 BuffProgress.lua
 MacroBuilder.lua
 HealthEdge.lua
+PortraitCombat.lua
 PartyTargets.lua
 PartyClassIcons.lua
 FriendlyPlateWidth.lua
 UIOpacity.lua
 ActionBarMana.lua
+IndicatorSpellAliases.lua
+NativeBuffColumn.lua
+BattleShoutAlert.lua
+ProcAlerts.lua
+ActiveIndicators.lua
 NameplateBorders.lua
 DRSpells.lua
 NameplateDR.lua
@@ -27,6 +41,7 @@ SquareMinimap.lua
 DarkTheme.lua
 WellFedItems.lua
 FoodReminder.lua
+WellFedAlert.lua
 TrackingReminder.lua
 ClassBuffReminder.lua
 CampReminder.lua

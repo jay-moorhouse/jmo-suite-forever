@@ -4,11 +4,18 @@ local enabled = false
 local LINE_WIDTH = 2
 local markers = setmetatable({}, { __mode = "k" })
 local resourceHooks = setmetatable({}, { __mode = "k" })
+local plateBars = setmetatable({}, {__mode="k"})
+local function PlatesEnabled() return not Suite.NameplatesEnabled or Suite.NameplatesEnabled() end
 
 local function AttachToBar(bar)
     if not enabled then return end
     if not bar or not bar.GetStatusBarTexture then return end
     if bar.IsForbidden and bar:IsForbidden() then return end
+    if plateBars[bar] and not PlatesEnabled() then
+        local marker=markers[bar]
+        if marker and Suite.CanChangeRegion(marker) and marker:IsShown() then marker:Hide() end
+        return
+    end
 
     local personal = PersonalResourceDisplayFrame
     if personal and not (personal.IsForbidden and personal:IsForbidden()) and bar == personal.PowerBar then
@@ -63,7 +70,8 @@ local function AttachToPlate(plate)
 
     -- Forever uses the modern container; retain the older layout as a fallback.
     local container = frame.HealthBarsContainer
-    AttachToBar((container and container.healthBar) or frame.healthBar)
+    local bar=(container and container.healthBar) or frame.healthBar
+    if bar then plateBars[bar]=true; AttachToBar(bar) end
 end
 
 local function RefreshPersonalResource()
@@ -80,8 +88,10 @@ local function RefreshPersonalResource()
 end
 
 local function RefreshVisiblePlates()
-    for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
-        AttachToPlate(plate)
+    if PlatesEnabled() then
+        for _, plate in ipairs(C_NamePlate.GetNamePlates()) do AttachToPlate(plate) end
+    else
+        for bar in pairs(plateBars) do AttachToBar(bar) end
     end
     RefreshPersonalResource()
 end
@@ -121,6 +131,7 @@ local function QueueRefresh(event, unit)
         wipe(pendingUnits)
     end)
 end
+Suite.RefreshNameplateHealthEdges = function() QueueRefresh() end
 events:SetScript("OnEvent", function(self, event, unit)
     if not enabled then
         if HideMarkers() then self:UnregisterAllEvents() end

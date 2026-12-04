@@ -1,6 +1,7 @@
 Jmo Suite source code is provided under the MIT License in LICENSE.txt.
 
-DRSpells.lua and WellFedItems.lua contain spell/item facts derived from WoW Forever
+DRSpells.lua, WellFedItems.lua and IndicatorSpellAliases.lua
+contain spell/item facts derived from WoW Forever
 client build 1.60.1.71091 using the public DB2 table exports at https://wago.tools/db2.
 Their generation scripts and source comments document the relevant tables.
 

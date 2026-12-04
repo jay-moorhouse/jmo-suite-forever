@@ -1,6 +1,6 @@
 -- One shared, one-shot snooze timer. The deadline survives /reload.
 local _, Suite = ...
-local callbacks, buttons = {}, setmetatable({}, {__mode = "k"})
+local callbacks, frames = {}, setmetatable({}, {__mode = "k"})
 local wakeTimer, armedUntil
 local generation = 0
 local Arm
@@ -45,16 +45,10 @@ end
 function Suite.SnoozeReminders()
     JmoSuiteDB.reminderSnoozedUntil = GetServerTime() + 300
     Arm(JmoSuiteDB.reminderSnoozedUntil)
-    for frame in pairs(buttons) do if frame:IsShown() then frame:Hide() end end
+    for frame in pairs(frames) do if frame:IsShown() then frame:Hide() end end
     Notify()
     print("Jmo Suite: buff reminders snoozed for 5 minutes.")
 end
-function Suite.AddReminderSnoozeButton(frame)
-    if buttons[frame] then return end
-    local button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-    button:SetSize(120, 20)
-    button:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -8, 6)
-    button:SetText("Snooze all 5m")
-    button:SetScript("OnClick", Suite.SnoozeReminders)
-    buttons[frame] = button
+function Suite.TrackReminderFrame(frame)
+    frames[frame] = true
 end

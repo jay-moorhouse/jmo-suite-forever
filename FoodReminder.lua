@@ -2,7 +2,11 @@
 local _, Suite = ...
 local enabled = false
 local events = CreateFrame("Frame")
-local reminder, icon, foodText
+local reminder, icon, foodText, eatButton
+local function HideReminder()
+    -- The secure driver owns combat hiding once an item action is attached.
+    if reminder and not InCombatLockdown() and reminder:IsShown() then reminder:Hide() end
+end
 local candidate
 local bagsDirty = true
 local queued = false
@@ -109,7 +113,7 @@ local function ScanBags()
                             type(minimumLevel) == "number" and minimumLevel <= level and IsBuffFood(bag, slot, id) then
                             local texture = info.iconFileID
                             if not Readable(texture) then texture = nil end
-                            candidate = { name = name, icon = texture or 134062 }
+                            candidate = { name = name, icon = texture or 134062, id = id }
                             return
                         end
                     end
@@ -131,57 +135,67 @@ local function BuffSuppressesReminder()
 end
 
 local function CreateReminder()
-    reminder = CreateFrame("Frame", "JmoSuiteFoodReminder", UIParent, "BackdropTemplate")
+    reminder = CreateFrame("Frame", "JmoSuiteFoodReminder", UIParent, "BackdropTemplate,SecureHandlerStateTemplate")
+    Suite.PrepareReminderActions(reminder)
     reminder:SetSize(300, 86)
-    reminder:SetPoint("TOP", UIParent, "CENTER", 0, -131)
-    reminder:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1})
-    reminder:SetBackdropColor(0, 0, 0, 0.85)
-    reminder:SetBackdropBorderColor(0.6, 0.45, 0.1, 1)
+    Suite.AnchorReminder(reminder, 2)
+    Suite.StylePanel(reminder)
     icon = reminder:CreateTexture(nil, "ARTWORK")
+    Suite.StyleIcon(icon, reminder)
     icon:SetSize(40, 40)
     icon:SetPoint("TOPLEFT", 9, -9)
     local label = reminder:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     label:SetPoint("TOPLEFT", icon, "TOPRIGHT", 10, -2)
     label:SetTextColor(1, 1, 1)
     label:SetText("Eat for Well Fed")
+    Suite.AccentText(label)
     foodText = reminder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     foodText:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -6)
     foodText:SetPoint("RIGHT", reminder, "RIGHT", -9, 0)
     foodText:SetJustifyH("LEFT")
     foodText:SetTextColor(1, 1, 1)
-    Suite.AddReminderSnoozeButton(reminder)
+    Suite.TrackReminderFrame(reminder)
+    eatButton = Suite.CreateButton("JmoSuiteEatButton", reminder, true)
+    eatButton:SetSize(90, 20)
+    eatButton:SetPoint("BOTTOMLEFT", reminder, "BOTTOMLEFT", 8, 6)
+    eatButton:SetText("Eat")
+    Suite.StylePrimaryButton(eatButton)
+    Suite.SetButtonTooltip(eatButton, function() return "Eat " .. (displayedName or "suggested food") end)
+    eatButton:RegisterForClicks("AnyUp", "AnyDown")
+    eatButton:SetAttribute("type1", "item")
     reminder:Hide()
 end
 
 local function Refresh()
     if not enabled or InCombatLockdown() then
-        if reminder and reminder:IsShown() then reminder:Hide() end
+        HideReminder()
         return
     end
     if Suite.RemindersSnoozed() then
         if watchingBuffs then Suite.UnwatchPlayerBuffs("food"); watchingBuffs = false end
-        if reminder and reminder:IsShown() then reminder:Hide() end
+        HideReminder()
         return
     end
     local dead = UnitIsDeadOrGhost("player")
     if not Readable(dead) or dead then
-        if reminder and reminder:IsShown() then reminder:Hide() end
+        HideReminder()
         return
     end
     if bagsDirty then ScanBags() end
     if not candidate then
         if watchingBuffs then Suite.UnwatchPlayerBuffs("food"); watchingBuffs = false end
-        if reminder and reminder:IsShown() then reminder:Hide() end
+        HideReminder()
         return
     end
     if not watchingBuffs then Suite.WatchPlayerBuffs("food", QueueRefresh); watchingBuffs = true end
     if BuffSuppressesReminder() then
-        if reminder and reminder:IsShown() then reminder:Hide() end
+        HideReminder()
         return
     end
     if not reminder then CreateReminder() end
     if displayedIcon ~= candidate.icon then icon:SetTexture(candidate.icon); displayedIcon = candidate.icon end
     if displayedName ~= candidate.name then foodText:SetText(candidate.name); displayedName = candidate.name end
+    eatButton:SetAttribute("item1", "item:" .. candidate.id)
     if not reminder:IsShown() then reminder:Show() end
 end
 
@@ -201,17 +215,16 @@ events:SetScript("OnEvent", function(_, event, unit)
     if event == "BAG_UPDATE_DELAYED" or event == "GET_ITEM_INFO_RECEIVED" or
         event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_LEVEL_UP" then bagsDirty = true end
     if event == "PLAYER_REGEN_DISABLED" then
-        if reminder then reminder:Hide() end
+        HideReminder()
     else
         QueueRefresh()
     end
 end)
 
 Suite.RegisterFeature("foodReminder", "Well Fed food reminder",
-    "Remind you when Well Fed is missing and your bags contain level-appropriate buff food. Shows a countdown while eating buff food and confirms when Well Fed is ready. Hidden during combat and death.",
+    "Remind you when Well Fed is missing and your bags contain level-appropriate buff food. Click Eat to use the suggested food. Hidden during combat and death.",
     function(value)
         enabled = value
-        Suite.SetBuffProgressEnabled("foodReminder", value)
         events:UnregisterAllEvents()
         Suite.UnwatchPlayerBuffs("food")
         watchingBuffs = false
@@ -222,7 +235,7 @@ Suite.RegisterFeature("foodReminder", "Well Fed food reminder",
             bagsDirty = true
             QueueRefresh()
         elseif reminder then
-            reminder:Hide()
+            HideReminder()
         end
     end)
 

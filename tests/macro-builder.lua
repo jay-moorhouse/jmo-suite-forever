@@ -46,6 +46,7 @@ CreateFrame = function(...)
     moduleFrames[#moduleFrames + 1] = frame
     return frame
 end
+assert(loadfile(directory .. "/UITheme.lua"))("JmoSuite", Suite)
 assert(loadfile(directory .. "/MacroBuilder.lua"))("JmoSuite", Suite)
 CreateFrame = originalCreateFrame
 local id = assert(Suite.SaveHelpHarmMacro("JMO2", "2050", "585"))
@@ -126,13 +127,15 @@ local function Control(kind, name, parent)
     local control = {kind = kind, name = name, parent = parent, text = "", scripts = {}}
     controls[#controls + 1] = control
     for _, method in ipairs({"SetSize", "SetPoint", "SetWidth", "SetJustifyH", "SetFrameStrata",
-        "SetBackdrop", "SetBackdropColor", "SetBackdropBorderColor", "SetAutoFocus", "SetMaxLetters", "ClearFocus"}) do
+        "SetBackdrop", "SetBackdropColor", "SetBackdropBorderColor", "SetAutoFocus", "SetMaxLetters", "ClearFocus",
+        "SetAllPoints", "SetHeight", "SetColorTexture"}) do
         control[method] = function() end
     end
     function control:SetText(text) self.text = text end
     function control:GetText() return self.text end
     function control:SetScript(event, handler) self.scripts[event] = handler end
     function control:CreateFontString() return Control("FontString") end
+    function control:CreateTexture() return Control("Texture") end
     function control:Show() self.shown = true end
     function control:Hide() self.shown = false end
     function control:IsShown() return self.shown end

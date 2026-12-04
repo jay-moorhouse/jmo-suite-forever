@@ -3,10 +3,10 @@ local _, Suite = ...
 local enabled, editing, queued = false, false, false
 local events = CreateFrame("Frame")
 local display, fill, grip, caption, done, visibilityCurve
-local borderTextures = {}
-local drinkFrame, drinkBar, drinkText, drinkTicker, drinkDeadline, drinkDuration, drinkSeconds
-local barBackdrop = {bgFile = "Interface\\Buttons\\WHITE8X8",
-    edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1}
+local borderTextures, backgroundTextures = {}, {}
+local drinkFrame, drinkBar, drinkIcon, drinkRim, drinkText, drinkTicker, drinkDeadline, drinkDuration, drinkSeconds
+local drinkFoodIcon
+local drinkCircle = "Interface\\AddOns\\JmoSuite\\CircleFill.tga"
 local watchingDrink = false
 local moving, classPower, warned = false, nil, false
 local paintedDarkness, paintedEditing, paintedPower
@@ -37,6 +37,7 @@ local function StopDrinking()
     drinkDeadline, drinkDuration = nil, nil
     if drinkBar and drinkBar:IsShown() then drinkBar:Hide() end
     if drinkFrame and drinkFrame:IsShown() then drinkFrame:Hide() end
+    if drinkFoodIcon then drinkFoodIcon:Hide() end
     if drinkText and drinkSeconds ~= nil then drinkText:SetText("") end
     drinkSeconds = nil
 end
@@ -44,11 +45,10 @@ local function TickDrinking()
     if not drinkDeadline then return end
     local remaining = math.max(0, drinkDeadline - GetTime())
     if remaining <= 0 then StopDrinking(); QueueUpdate(); return end
-    drinkBar:SetValue(math.max(0, drinkDuration - remaining))
     local seconds = math.ceil(remaining)
     if drinkSeconds ~= seconds then
         drinkSeconds = seconds
-        drinkText:SetText("Drinking: " .. seconds .. "s")
+        drinkText:SetText(seconds .. "s")
     end
 end
 local function RefreshDrinking()
@@ -64,10 +64,24 @@ local function RefreshDrinking()
     local duration, expiration = aura.duration, aura.expirationTime
     if not Readable(duration) or not Readable(expiration) or type(duration) ~= "number" or
         type(expiration) ~= "number" or duration <= 0 or expiration <= GetTime() then StopDrinking(); return end
+    local food = buffs.auras[Suite.GetSpellName(433) or "Food"]
+    local foodExpiration = food and food.expirationTime
+    local eating = aura == buffs.auras[refreshmentName] or
+        (Readable(foodExpiration) and type(foodExpiration) == "number" and foodExpiration > GetTime())
+    drinkFoodIcon:SetShown(eating)
+    drinkIcon:ClearAllPoints()
+    drinkIcon:SetPoint("TOP", eating and -11 or 0, -8)
+    if eating then
+        local foodTexture = food and food.icon
+        drinkFoodIcon:SetTexture(Readable(foodTexture) and type(foodTexture) == "number" and foodTexture or "Interface\\Icons\\INV_Misc_Food_15")
+    end
     if drinkDeadline == expiration and drinkDuration == duration then return end
     StopDrinking()
+    drinkFoodIcon:SetShown(eating)
     drinkDeadline, drinkDuration = expiration, duration
-    drinkBar:SetMinMaxValues(0, duration)
+    local icon = aura.icon
+    drinkIcon:SetTexture(Readable(icon) and type(icon) == "number" and icon or "Interface\\Icons\\INV_Drink_07")
+    drinkBar:SetCooldown(expiration - duration, duration)
     TickDrinking()
     drinkBar:Show()
     drinkFrame:Show()
@@ -103,22 +117,20 @@ function Suite.RefreshManaBarTheme()
     if not display or not fill then return end
     local db = JmoSuiteDB or {}
     -- Match the action-button artwork's darkness setting.
-    local dark = db.darkTheme and (not db.darkThemeAreas or db.darkThemeAreas.actions ~= false)
-    local darkness = dark and Number(db.darkThemeDarkness, 75, 0, 90) or 0
+    local dark = db.darkTheme
+    local darkness = dark and 75 or 0
     if paintedDarkness == darkness and paintedEditing == editing and paintedPower == activePower then return end
     paintedDarkness, paintedEditing, paintedPower = darkness, editing, activePower
     -- Dark mode styles the backdrop and border; resource fills stay vivid.
     if activePower == RAGE then fill:SetStatusBarColor(1, 0.12, 0.1, 1)
     else fill:SetStatusBarColor(0.1, 0.4, 1, 1) end
-    for _, frame in ipairs({display, drinkFrame}) do
-        if darkness > 0 then frame:SetBackdropColor(0.01, 0.01, 0.015, 0.98)
-        else frame:SetBackdropColor(0.025, 0.025, 0.025, 0.95) end
-        frame:SetBackdropBorderColor(editing and 1 or 0, editing and 0.8 or 0, 0, 1)
+    for _, texture in ipairs(backgroundTextures) do
+        local shade = darkness > 0 and 0.012 or 0.025
+        texture:SetVertexColor(shade, shade, shade, 0.98)
     end
-    local shade = 1 - darkness / 100
+    if drinkRim then drinkRim:SetVertexColor(0.12, 0.12, 0.12, 1) end
     for _, texture in ipairs(borderTextures) do
-        texture:SetDesaturated(darkness > 0)
-        texture:SetVertexColor(editing and 1 or shade, editing and 0.8 or shade, editing and 0 or shade, 1)
+        texture:SetVertexColor(editing and 1 or 0.015, editing and 0.8 or 0.015, editing and 0 or 0.015, 1)
     end
 end
 local function Setup()
@@ -147,16 +159,13 @@ local function Setup()
     local saved = CharacterSettings().manaBarLayout
     local point = POINTS[saved.point] and saved.point or "BOTTOM"
     local relativePoint = POINTS[saved.relativePoint] and saved.relativePoint or point
-    display:SetSize(Number(saved.width, 400, 80, 1800), Number(saved.height, 12, 6, 80))
+    display:SetSize(Number(saved.width, 400, 80, 1800), Number(saved.height, 12, 12, 80))
     display:SetPoint(point, UIParent, relativePoint,
         Number(saved.x, 0, -10000, 10000), Number(saved.y, 160, -10000, 10000))
     display:SetClampedToScreen(true)
     display:SetMovable(true)
     display:SetResizable(true)
-    display:SetResizeBounds(80, 6, 1800, 80)
-    display:SetBackdrop(barBackdrop)
-    display:SetBackdropColor(0.025, 0.025, 0.025, 0.95)
-    display:SetBackdropBorderColor(0, 0, 0, 1)
+    display:SetResizeBounds(80, 12, 1800, 80)
     display:SetAlpha(0)
     display:EnableMouse(false)
     display:RegisterForDrag("LeftButton")
@@ -166,69 +175,94 @@ local function Setup()
     display:SetScript("OnDragStop", StopMoving)
 
     fill = CreateFrame("StatusBar", nil, display)
-    fill:SetPoint("TOPLEFT", display, "TOPLEFT", 2, -2)
-    fill:SetPoint("BOTTOMRIGHT", display, "BOTTOMRIGHT", -2, 2)
+    fill:SetPoint("TOPLEFT", display, "TOPLEFT", 3, -3)
+    fill:SetPoint("BOTTOMRIGHT", display, "BOTTOMRIGHT", -3, 3)
     fill:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
     fill:SetStatusBarColor(0.1, 0.4, 1, 1)
     fill:SetMinMaxValues(0, 1)
     fill:EnableMouse(false)
 
-    -- Slice the classic action-button rim into corners and edges so it keeps
-    -- its bevel when the bar is wide, rather than stretching a square button.
-    local function AddBorder(frame, bar)
-    local outer, inner, innerEnd, outerEnd = 0.1875, 0.3125, 0.6875, 0.8125
-    local function Border(left, right, top, bottom, point, relativePoint, x, y, width, height, endPoint, endRelative, endX, endY)
-        local texture = bar:CreateTexture(nil, "OVERLAY")
-        texture:SetTexture("Interface\\Buttons\\UI-Quickslot2")
-        texture:SetTexCoord(left, right, top, bottom)
-        texture:SetPoint(point, frame, relativePoint, x, y)
-        if width then texture:SetWidth(width) end
-        if height then texture:SetHeight(height) end
-        if endPoint then texture:SetPoint(endPoint, frame, endRelative, endX, endY) end
-        borderTextures[#borderTextures + 1] = texture
+    -- Nine slices preserve six-pixel corners while the bar stretches. The
+    -- separate rim draws above the live fill with a three-pixel dark outline.
+    local function Slices(owner, layer, asset, list, center)
+        local function Piece(u1, u2, v1, v2, point, x, y, width, height, endPoint, endX, endY)
+            local texture = owner:CreateTexture(nil, layer)
+            texture:SetTexture("Interface\\AddOns\\JmoSuite\\" .. asset)
+            texture:SetTexCoord(u1, u2, v1, v2)
+            texture:SetPoint(point, display, point, x, y)
+            if width then texture:SetWidth(width) end
+            if height then texture:SetHeight(height) end
+            if endPoint then texture:SetPoint(endPoint, display, endPoint, endX, endY) end
+            list[#list + 1] = texture
+        end
+        Piece(0, .25, 0, .25, "TOPLEFT", 0, 0, 6, 6)
+        Piece(.75, 1, 0, .25, "TOPRIGHT", 0, 0, 6, 6)
+        Piece(0, .25, .75, 1, "BOTTOMLEFT", 0, 0, 6, 6)
+        Piece(.75, 1, .75, 1, "BOTTOMRIGHT", 0, 0, 6, 6)
+        Piece(.25, .75, 0, .25, "TOPLEFT", 6, 0, nil, 6, "TOPRIGHT", -6, 0)
+        Piece(.25, .75, .75, 1, "BOTTOMLEFT", 6, 0, nil, 6, "BOTTOMRIGHT", -6, 0)
+        Piece(0, .25, .25, .75, "TOPLEFT", 0, -6, 6, nil, "BOTTOMLEFT", 0, 6)
+        Piece(.75, 1, .25, .75, "TOPRIGHT", 0, -6, 6, nil, "BOTTOMRIGHT", 0, 6)
+        if center then Piece(.25, .75, .25, .75, "TOPLEFT", 6, -6, nil, nil, "BOTTOMRIGHT", -6, 6) end
     end
-    Border(outer, inner, outer, inner, "TOPLEFT", "TOPLEFT", 0, 0, 2, 2)
-    Border(innerEnd, outerEnd, outer, inner, "TOPRIGHT", "TOPRIGHT", 0, 0, 2, 2)
-    Border(outer, inner, innerEnd, outerEnd, "BOTTOMLEFT", "BOTTOMLEFT", 0, 0, 2, 2)
-    Border(innerEnd, outerEnd, innerEnd, outerEnd, "BOTTOMRIGHT", "BOTTOMRIGHT", 0, 0, 2, 2)
-    Border(inner, innerEnd, outer, inner, "TOPLEFT", "TOPLEFT", 2, 0, nil, 2, "TOPRIGHT", "TOPRIGHT", -2, 0)
-    Border(inner, innerEnd, innerEnd, outerEnd, "BOTTOMLEFT", "BOTTOMLEFT", 2, 0, nil, 2, "BOTTOMRIGHT", "BOTTOMRIGHT", -2, 0)
-    Border(outer, inner, inner, innerEnd, "TOPLEFT", "TOPLEFT", 0, -2, 2, nil, "BOTTOMLEFT", "BOTTOMLEFT", 0, 2)
-    Border(innerEnd, outerEnd, inner, innerEnd, "TOPRIGHT", "TOPRIGHT", 0, -2, 2, nil, "BOTTOMRIGHT", "BOTTOMRIGHT", 0, 2)
-    end
-    AddBorder(display, fill)
+    Slices(display, "BACKGROUND", "RoundBarFill.tga", backgroundTextures, true)
+    Slices(fill, "OVERLAY", "RoundBarRim.tga", borderTextures, false)
 
-    drinkFrame = CreateFrame("Frame", "JmoSuiteDrinkingFrame", display, "BackdropTemplate")
-    drinkFrame:SetPoint("BOTTOMLEFT", display, "TOPLEFT", 0, 0)
-    drinkFrame:SetPoint("BOTTOMRIGHT", display, "TOPRIGHT", 0, 0)
-    drinkFrame:SetSize(display:GetSize())
-    drinkFrame:SetBackdrop(barBackdrop)
+    drinkFrame = CreateFrame("Frame", "JmoSuiteDrinkingFrame", display)
+    drinkFrame:SetPoint("BOTTOM", display, "TOP", 0, 9)
+    drinkFrame:SetSize(64, 64)
     drinkFrame:EnableMouse(false)
-    display:SetScript("OnSizeChanged", function(_, _, height)
-        drinkFrame:SetHeight(height)
-    end)
-    drinkBar = CreateFrame("StatusBar", "JmoSuiteDrinkingProgress", drinkFrame)
-    drinkBar:SetPoint("TOPLEFT", drinkFrame, "TOPLEFT", 2, -2)
-    drinkBar:SetPoint("BOTTOMRIGHT", drinkFrame, "BOTTOMRIGHT", -2, 2)
-    drinkBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
-    drinkBar:SetStatusBarColor(0.1, 0.4, 1, 1)
+    local drinkBackground = drinkFrame:CreateTexture(nil, "BACKGROUND")
+    drinkBackground:SetAllPoints()
+    drinkBackground:SetTexture(drinkCircle)
+    drinkBackground:SetVertexColor(0.015, 0.015, 0.015, 1)
+    drinkIcon = drinkFrame:CreateTexture(nil, "ARTWORK")
+    drinkIcon:SetPoint("TOP", 0, -8)
+    drinkIcon:SetSize(22, 22)
+    drinkIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    drinkIcon:SetTexture("Interface\\Icons\\INV_Drink_07")
+    local mask = drinkFrame:CreateMaskTexture()
+    mask:SetTexture(drinkCircle, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(drinkIcon)
+    drinkIcon:AddMaskTexture(mask)
+    drinkFoodIcon = drinkFrame:CreateTexture("JmoSuiteDrinkingFoodIcon", "ARTWORK")
+    drinkFoodIcon:SetPoint("TOP", 11, -8)
+    drinkFoodIcon:SetSize(22, 22)
+    drinkFoodIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local foodMask = drinkFrame:CreateMaskTexture()
+    foodMask:SetTexture(drinkCircle, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    foodMask:SetAllPoints(drinkFoodIcon)
+    drinkFoodIcon:AddMaskTexture(foodMask)
+    drinkFoodIcon:Hide()
+    drinkBar = CreateFrame("Cooldown", "JmoSuiteDrinkingProgress", drinkFrame, "CooldownFrameTemplate")
+    drinkBar:SetAllPoints(drinkFrame)
+    drinkBar:SetReverse(false) -- Remaining-time ring: full at the start, empty at expiry.
+    drinkBar:SetDrawEdge(false)
+    drinkBar:SetUseCircularEdge(true)
+    drinkBar:SetDrawBling(false)
+    drinkBar:SetSwipeTexture("Interface\\AddOns\\JmoSuite\\CircleRim.tga", 0.1, 0.4, 1, 1)
+    drinkBar:SetHideCountdownNumbers(true)
     drinkBar:EnableMouse(false)
-    AddBorder(drinkFrame, drinkBar)
+    drinkRim = drinkFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    drinkRim:SetTexture("Interface\\AddOns\\JmoSuite\\CircleRim.tga")
+    drinkRim:SetAllPoints(drinkFrame)
     drinkBar:Hide()
     drinkFrame:Hide()
-    drinkText = drinkBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    drinkText:SetPoint("CENTER", drinkBar, "CENTER", 0, 0)
+    drinkText = drinkBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+    drinkText:SetPoint("CENTER", drinkBar, "CENTER", 0, -10)
     drinkText:SetTextColor(1, 1, 1, 1)
+    drinkText:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 20, "OUTLINE")
     drinkText:SetText("")
 
     caption = display:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     caption:SetPoint("BOTTOMLEFT", display, "TOPLEFT", 0, 6)
     caption:SetText("Drag to move; corner to resize. Saves for this character.")
     caption:Hide()
-    done = CreateFrame("Button", nil, display, "UIPanelButtonTemplate")
+    done = Suite.CreateButton(nil, display)
     done:SetSize(54, 22)
     done:SetPoint("LEFT", display, "RIGHT", 8, 0)
     done:SetText("Done")
+    Suite.StylePrimaryButton(done)
     done:SetScript("OnClick", function() SetEditing(false) end)
     done:Hide()
 
@@ -282,7 +316,7 @@ SetEditing = function(value)
     return true
 end
 function Suite.OpenManaBarEditor()
-    if not enabled then print("Jmo Suite: enable Movable mana / rage bar in /jmo first."); return end
+    if not enabled then print("Jmo Suite: enable Show resource bar in /jmo > Appearance first."); return end
     if InCombatLockdown() then print("Jmo Suite: move or resize the mana bar after combat."); return end
     SetEditing(not editing)
 end
@@ -308,7 +342,7 @@ if EventRegistry and EventRegistry.RegisterCallback then
     EventRegistry:RegisterCallback("EditMode.Exit", function() if editing then SetEditing(false) end end, events)
 end
 Suite.RegisterFeature("actionBarMana", "Movable mana / rage bar",
-    "Warriors get rage; mana classes get mana. While drinking, shows a matching progress bar attached above the mana bar with the drink buff's remaining time. Mana otherwise hides when full; rage hides when empty. /jmo mana moves/resizes; layout saves per character.",
+    "Show the movable mana/rage bar and circular drinking indicator. Disable to hide both. Mana hides when full; rage hides when empty. Layout saves per character.",
     function(value)
         if not value and editing then SetEditing(false) end
         enabled = value

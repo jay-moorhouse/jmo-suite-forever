@@ -12,12 +12,13 @@ local areas = {
     { "windows", "Windows and menus" },
     { "units", "Unit-frame, resource and cast-bar borders" },
     { "actions", "Action bars and button borders" },
+    { "auras", "Buff and debuff borders" },
     { "bags", "Bag windows" },
     { "tooltips", "Tooltip borders" },
     { "xp", "XP and reputation bar borders" },
     { "chat", "Chat backgrounds, tabs and typing box" },
 }
-Suite.DarkThemeOptionsHeight = 112 + #areas * 32 + 40
+local DARKNESS = 75
 local roots = {
     windows = { "CharacterFrame", "SpellBookFrame", "PlayerSpellsFrame", "QuestFrame",
         "QuestLogFrame", "WorldMapFrame", "QuestMapFrame", "QuestInfoFrame", "GameMenuFrame", "SettingsPanel",
@@ -30,6 +31,7 @@ local roots = {
         "PlayerCastingBarFrame", "CastingBarFrame", "PetCastingBarFrame", "PetCastingBar",
         "TargetFrameSpellBar", "FocusFrameSpellBar" },
     actions = { "MainActionBar", "MainMenuBar", "MicroMenu", "BagsBar", "StanceBar", "StanceBarFrame", "ShapeshiftBarFrame" },
+    auras = { "BuffFrame", "DebuffFrame" },
     bags = { "ContainerFrameCombinedBags" },
     tooltips = { "GameTooltip", "ItemRefTooltip", "ShoppingTooltip1", "ShoppingTooltip2" },
     xp = { "StatusTrackingBarManager", "MainStatusTrackingBarContainer",
@@ -57,7 +59,7 @@ local actionPrefixes = { "ActionButton", "MultiBarBottomLeftButton", "MultiBarBo
     "MultiBarLeftButton", "MultiBarRightButton", "MultiBar5Button", "MultiBar6Button",
     "MultiBar7Button", "PetActionButton", "StanceButton", "StanceBarButton", "ShapeshiftButton" }
 local questFunctions = { "QuestInfo_Display", "QuestMapFrame_ShowQuestDetails" }
-local themeEvents = {"PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "ADDON_LOADED", "UPDATE_CHAT_WINDOWS",
+local themeEvents = {"PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "ADDON_LOADED", "UPDATE_CHAT_WINDOWS", "UNIT_AURA",
     "GOSSIP_SHOW", "QUEST_GREETING", "NAME_PLATE_UNIT_ADDED", "UPDATE_SHAPESHIFT_FORMS", "UPDATE_SHAPESHIFT_FORM"}
 -- These shared text regions move between NPC windows and deeply nested map
 -- details. Track them directly instead of relying on the frame scan's depth.
@@ -78,7 +80,7 @@ local function Accessible(object)
 end
 
 local function Active(area)
-    return enabled and JmoSuiteDB.darkThemeAreas[area]
+    return enabled and (area ~= "nameplates" or not Suite.NameplatesEnabled or Suite.NameplatesEnabled())
 end
 
 local function NeedsWhiteText(r, g, b)
@@ -106,7 +108,7 @@ local function Paint(texture, record)
     record.pending = false
     record.painting = true
     if record.text then
-        local dark = Active(record.area) and JmoSuiteDB.darkThemeDarkness > 0
+        local dark = Active(record.area) and DARKNESS > 0
         local r, g, b = record.r, record.g, record.b
         if dark and record.questRole == "header" then
             r, g, b = 1, 0.82, 0
@@ -130,9 +132,14 @@ local function Paint(texture, record)
             if desired ~= current then texture:SetText(desired) end
         end
     else
+        if record.auraRim then
+            local desired = Active(record.area) and DARKNESS > 0 and 1 or 0
+            local alpha = texture:GetAlpha()
+            if not Readable(alpha) or alpha ~= desired then texture:SetAlpha(desired) end
+        end
         local r, g, b, desaturated = record.r, record.g, record.b, record.desaturated
-        if Active(record.area) and JmoSuiteDB.darkThemeDarkness > 0 then
-            r = 1 - JmoSuiteDB.darkThemeDarkness / 100
+        if Active(record.area) and DARKNESS > 0 then
+            r = 1 - DARKNESS / 100
             g, b, desaturated = r, r, true
         end
         local currentDesaturation = texture:IsDesaturated()
@@ -243,6 +250,8 @@ local fullDirty = true
 local dirtyAreas, dirtyRoots, dirtyUnits = {}, setmetatable({}, {__mode = "k"}), {}
 local scannedFrames = setmetatable({}, {__mode = "k"})
 local scanEpoch = 0
+local auraRims = setmetatable({}, {__mode = "k"})
+local auraHooked = false
 local function Schedule()
     if not enabled and not repaintAll then return end
     if queued then return end
@@ -268,6 +277,7 @@ local function QueueArea(area)
     dirtyAreas[area] = true
     Schedule()
 end
+Suite.RefreshNameplateTheme=function() repaintAll=true; QueueRefresh() end
 
 local function ShouldScan(area)
     return Active(area) and (fullDirty or dirtyAreas[area])
@@ -291,9 +301,27 @@ local function ScanChildren(area, depth, buttonBorders, ...)
 end
 Scan = function(frame, area, depth, buttonBorders)
     if not Accessible(frame) or depth > 7 or not frame.GetRegions then return end
+    -- Jmo controls already have deliberate accent, muted and disabled states.
+    -- Native-window contrast correction must not turn their labels all white.
+    if frame.jmoOwned then return end
     if scannedFrames[frame] == scanEpoch then return end
     scannedFrames[frame] = scanEpoch
     local fill = frame.GetStatusBarTexture and frame:GetStatusBarTexture()
+    if area == "auras" then
+        -- Only native button artwork: never inspect aura IDs, timing or stacks.
+        Track(frame.DebuffBorder, area)
+        Track(frame.TempEnchantBorder, area)
+        if Suite.CanChangeRegion(frame) and frame:IsObjectType("Button") and
+            Accessible(frame.Icon) and frame.Icon:IsObjectType("Texture") and not auraRims[frame] then
+            local rim = frame:CreateTexture(nil, "BORDER")
+            rim:SetAllPoints(frame.Icon)
+            rim:SetTexture("Interface\\Buttons\\UI-Quickslot2")
+            rim:SetTexCoord(0.1875, 0.8125, 0.1875, 0.8125)
+            auraRims[frame] = rim
+            Track(rim, area)
+            if records[rim] then records[rim].auraRim = true; Paint(rim, records[rim]) end
+        end
+    end
     if area == "actions" then
         -- Stance buttons can be anonymous children rather than StanceButtonN globals.
         -- Micro-menu normal textures contain the actual symbols, not just borders.
@@ -317,10 +345,15 @@ Scan = function(frame, area, depth, buttonBorders)
 end
 
 Refresh = function()
-    if not JmoSuiteDB or not JmoSuiteDB.darkThemeAreas then return end
+    if not JmoSuiteDB then return end
     if InCombatLockdown() then return end
     if Suite.RefreshManaBarTheme then Suite.RefreshManaBarTheme() end
+    if Suite.RefreshIndicatorTheme then Suite.RefreshIndicatorTheme() end
     scanEpoch = scanEpoch + 1
+    if not auraHooked and AuraFrameMixin and AuraFrameMixin.UpdateAuraButtons then
+        auraHooked = true
+        hooksecurefunc(AuraFrameMixin, "UpdateAuraButtons", function() QueueArea("auras") end)
+    end
     for _, name in ipairs(questFunctions) do
         if not questHooks[name] and type(_G[name]) == "function" then
             questHooks[name] = true
@@ -349,13 +382,13 @@ Refresh = function()
                 if Accessible(owner) then Scan(owner.spellbar or owner.castBar, "units", 0) end
             end
             -- Nameplate cast bars are pooled and may not exist at login.
-            if C_NamePlate and C_NamePlate.GetNamePlates then
+            if Active("nameplates") and C_NamePlate and C_NamePlate.GetNamePlates then
                 for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
                     if Accessible(plate) and Accessible(plate.UnitFrame) then
                         local frame = plate.UnitFrame
                         local container = frame.CastBarsContainer
-                        if Accessible(container) then Scan(container.castBar, "units", 0) end
-                        Scan(frame.castBar, "units", 0)
+                        if Accessible(container) then Scan(container.castBar, "nameplates", 0) end
+                        Scan(frame.castBar, "nameplates", 0)
                     end
                 end
             end
@@ -365,14 +398,14 @@ Refresh = function()
             if Active(area) then Scan(frame, area, 0) end
             if area == "windows" then windowDirty = true end
         end
-        if Active("units") then
+        if Active("units") and Active("nameplates") then
             for unit in pairs(dirtyUnits) do
                 local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit(unit)
                 if Accessible(plate) and Accessible(plate.UnitFrame) then
                     local frame = plate.UnitFrame
                     local container = frame.CastBarsContainer
-                    if Accessible(container) then Scan(container.castBar, "units", 0) end
-                    Scan(frame.castBar, "units", 0)
+                    if Accessible(container) then Scan(container.castBar, "nameplates", 0) end
+                    Scan(frame.castBar, "nameplates", 0)
                 end
             end
         end
@@ -437,69 +470,26 @@ Refresh = function()
 end
 
 Suite.RegisterFeature("darkTheme", "Dark UI theme",
-    "Darken decorative UI artwork. Controls are below the opacity slider.",
+    "Apply the dark theme to all supported windows, action bars, buff/debuff borders, unit frames, bags, tooltips and chat. Changes during combat apply afterward.",
     function(value)
         enabled = value
         events:UnregisterAllEvents()
         if enabled then for _, event in ipairs(themeEvents) do events:RegisterEvent(event) end end
-        if type(JmoSuiteDB.darkThemeAreas) ~= "table" then JmoSuiteDB.darkThemeAreas = {} end
-        for _, area in ipairs(areas) do
-            if type(JmoSuiteDB.darkThemeAreas[area[1]]) ~= "boolean" then JmoSuiteDB.darkThemeAreas[area[1]] = true end
-        end
-        local darkness = tonumber(JmoSuiteDB.darkThemeDarkness) or 75
-        if darkness ~= darkness then darkness = 75 end
-        JmoSuiteDB.darkThemeDarkness = math.max(0, math.min(90, darkness))
+        JmoSuiteDB.darkThemeAreas, JmoSuiteDB.darkThemeDarkness = nil, nil
         repaintAll = true
         QueueRefresh()
     end)
-
-function Suite.CreateDarkThemeOptions(parent, y)
-    local heading = parent:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    heading:SetPoint("TOPLEFT", 16, y)
-    heading:SetText("Dark UI theme")
-    local status = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    status:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -8)
-    status:SetPoint("RIGHT", parent, "RIGHT", -24, 0)
-    status:SetJustifyH("LEFT")
-    status:SetText("Darkens artwork, keeps dark window text readable, and preserves health colors, portraits and icons. Combat changes apply afterward.")
-    local slider = CreateFrame("Slider", "JmoSuiteDarknessSlider", parent, "OptionsSliderTemplate")
-    slider:SetPoint("TOPLEFT", 50, y - 76)
-    slider:SetWidth(260)
-    slider:SetMinMaxValues(0, 90)
-    slider:SetValueStep(5)
-    if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
-    _G[slider:GetName() .. "Low"]:SetText("Original")
-    _G[slider:GetName() .. "High"]:SetText("Darkest")
-    local label = _G[slider:GetName() .. "Text"]
-    local function UpdateLabel() label:SetText("Darkness: " .. JmoSuiteDB.darkThemeDarkness .. "%") end
-    slider:SetScript("OnValueChanged", function(_, value)
-        JmoSuiteDB.darkThemeDarkness = math.floor(value + 0.5)
-        UpdateLabel()
-        repaintAll = true
-        QueueRefresh()
-    end)
-    slider:SetValue(JmoSuiteDB.darkThemeDarkness)
-    UpdateLabel()
-    for index, area in ipairs(areas) do
-        local key = area[1]
-        local button = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-        button:SetPoint("TOPLEFT", 22, y - 112 - (index - 1) * 32)
-        button.Text:SetText(area[2])
-        button:SetChecked(JmoSuiteDB.darkThemeAreas[key])
-        button:SetScript("OnClick", function(self)
-            JmoSuiteDB.darkThemeAreas[key] = not not self:GetChecked()
-            repaintAll = true
-            QueueRefresh()
-        end)
-    end
-end
 
 events:SetScript("OnEvent", function(_, event, unit)
     if not enabled then return end
     if event == "NAME_PLATE_UNIT_ADDED" then
-        if not Active("units") then return end
+        if not Active("units") or not Active("nameplates") then return end
         dirtyUnits[unit] = true
         Schedule()
+    elseif event == "UNIT_AURA" then
+        if not Readable(unit) or unit ~= "player" or not Active("auras") then return end
+        dirtyAreas.auras = true
+        if not InCombatLockdown() then Schedule() end
     elseif event == "GOSSIP_SHOW" then
         QueueRefresh(GossipFrame, "windows")
     elseif event == "QUEST_GREETING" then
@@ -512,6 +502,7 @@ events:SetScript("OnEvent", function(_, event, unit)
         -- Native unit/resource widgets may have been created during combat.
         if Active("units") then dirtyAreas.units = true end
         if Active("actions") then dirtyAreas.actions = true end
+        if Active("auras") then dirtyAreas.auras = true end
         if pendingRepaint or fullDirty or next(dirtyRoots) or next(dirtyAreas) or next(dirtyUnits) then Schedule() end
     else
         QueueRefresh()

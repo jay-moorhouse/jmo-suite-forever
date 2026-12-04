@@ -1,4 +1,4 @@
--- Countdown displays share the reminders' lazy aura snapshot. Only visible bars tick.
+-- Campfire countdown shares the reminders' lazy aura snapshot. Only visible bars tick.
 local _, Suite = ...
 local events = CreateFrame("Frame")
 local enabled, displays = {}, {}
@@ -10,42 +10,10 @@ local function Readable(value)
     return not issecretvalue or not issecretvalue(value)
 end
 
-local function Plain(value)
-    if not Readable(value) or type(value) ~= "string" then return "" end
-    return value:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%-", " "):lower()
-end
-
-local function WellFed(buffs)
-    local name = Plain(Suite.GetSpellName(19705) or "Well Fed")
-    for auraName in pairs(buffs.names) do
-        if Plain(auraName):find(name, 1, true) then return true end
-    end
-    return false
-end
-
-local function IsBuffFood(aura)
-    local id = aura.spellId
-    if not Readable(id) or type(id) ~= "number" then return false end
-    local description = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(id)
-    local name = Plain(Suite.GetSpellName(19705) or "Well Fed")
-    if Plain(description):find(name, 1, true) then return true end
-    -- Some food spells only expose the bonus in their aura tooltip.
-    local instance = aura.auraInstanceID
-    if not Readable(instance) or type(instance) ~= "number" or not C_TooltipInfo or not C_TooltipInfo.GetUnitAura then return false end
-    local tip = C_TooltipInfo.GetUnitAura("player", instance)
-    if not Readable(tip) or type(tip) ~= "table" or not Readable(tip.lines) or type(tip.lines) ~= "table" then return false end
-    for _, line in ipairs(tip.lines) do
-        if Readable(line) and type(line) == "table" and
-            (Plain(line.leftText):find(name, 1, true) or Plain(line.rightText):find(name, 1, true)) then return true end
-    end
-    return false
-end
-
-local function Timing(aura, food)
+local function Timing(aura)
     local duration, expiration = aura.duration, aura.expirationTime
     if not Readable(duration) or not Readable(expiration) or type(duration) ~= "number" or
         type(expiration) ~= "number" or duration <= 0 or expiration <= 0 then return end
-    if food then return expiration - duration + 10, 10 end
     return expiration, duration
 end
 
@@ -85,11 +53,11 @@ local function Display(key)
     if displays[key] then return displays[key] end
     local frame = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
     frame:SetSize(300, 70)
-    frame:SetPoint("TOP", UIParent, "CENTER", key == "foodReminder" and 0 or -330,
-        key == "foodReminder" and -131 or -127)
-    frame:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1})
-    frame:SetBackdropColor(0, 0, 0, 0.85)
-    frame:SetBackdropBorderColor(0.6, 0.45, 0.1, 1)
+    -- Active progress is separate from the actionable reminder list.
+    frame:SetPoint("TOP", UIParent, "TOP", 0, -180)
+    frame:SetFrameStrata("HIGH")
+    frame:SetClampedToScreen(true)
+    Suite.StylePanel(frame)
     local bar = CreateFrame("StatusBar", nil, frame)
     bar:SetPoint("TOPLEFT", 9, -31)
     bar:SetSize(282, 22)
@@ -100,17 +68,18 @@ local function Display(key)
     background:SetColorTexture(0.15, 0.15, 0.15, 1)
     local label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     label:SetPoint("TOP", 0, -10)
-    label:SetText(key == "foodReminder" and "Keep eating" or "Resting at campfire")
+    label:SetText("Resting at campfire")
+    Suite.AccentText(label)
     local text = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     text:SetPoint("CENTER")
     local display = {frame = frame, bar = bar, text = text, heading = label,
-        label = key == "foodReminder" and "Well Fed" or "Camp Benefits"}
+        label = "Camp Benefits"}
     frame:Hide()
     displays[key] = display
     return display
 end
 
-local function Update(key, aura, complete, food)
+local function Update(key, aura, complete)
     local display = displays[key]
     if complete then
         if display and display.active and not display.readyUntil then
@@ -125,13 +94,13 @@ local function Update(key, aura, complete, food)
         return
     end
     if not aura then Hide(display); return end
-    local deadline, duration = Timing(aura, food)
+    local deadline, duration = Timing(aura)
     if not deadline then Hide(display); return end
     display = display or Display(key)
     if display.active and display.deadline == deadline and display.duration == duration then return end
     display.active, display.readyUntil = true, nil
     display.deadline, display.duration, display.seconds = deadline, duration, nil
-    display.heading:SetText(food and "Keep eating" or "Resting at campfire")
+    display.heading:SetText("Resting at campfire")
     display.bar:SetStatusBarColor(0.8, 0.58, 0.15)
     display.bar:SetMinMaxValues(0, duration)
     Draw(display)
@@ -150,19 +119,6 @@ Refresh = function()
     if not buffs then
         for _, display in pairs(displays) do Hide(display) end
         return
-    end
-    if enabled.foodReminder then
-        local eating
-        local foodName = Plain(Suite.GetSpellName(433) or "Food")
-        local refreshmentName = Plain(Suite.GetSpellName(57073) or "Refreshment")
-        local complete = WellFed(buffs)
-        if not complete then
-            for name, aura in pairs(buffs.auras) do
-                local plain = Plain(name)
-                if (plain == foodName or plain == refreshmentName) and IsBuffFood(aura) then eating = aura; break end
-            end
-        end
-        Update("foodReminder", eating, complete, true)
     end
     if enabled.campReminder then
         local camp

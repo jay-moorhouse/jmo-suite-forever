@@ -29,9 +29,18 @@ local function Object(kind, name, parent)
     function frame:SetBackdrop(value) self.backdrop = value end
     function frame:SetBackdropColor(...) self.background = {...} end
     function frame:SetBackdropBorderColor(...) self.border = {...} end
+    function frame:SetAllPoints() end
+    function frame:SetWidth() end
+    function frame:SetHeight() end
+    function frame:SetColorTexture(...) self.color = {...} end
     function frame:SetTexture(value) self.texture = value end
     function frame:SetTexCoord(...) self.coords = {...} end
     function frame:SetText(value) self.text = value end
+    function frame:GetText() return self.text end
+    function frame:SetAutoFocus() end
+    function frame:ClearFocus() end
+    function frame:SetChecked(value) self.checked = value end
+    function frame:GetChecked() return self.checked end
     function frame:SetTextColor(...) self.color = {...} end
     function frame:IsForbidden() return self.forbidden end
     function frame:IsShown() return self.shown end
@@ -48,7 +57,9 @@ end
 UIParent = Object("Frame", "UIParent")
 function CreateFrame(kind, name, parent)
     assert(not parent or not parent.foreign, "created a child of a protected nameplate")
-    return Object(kind, name, parent)
+    local frame = Object(kind, name, parent)
+    if kind == "CheckButton" then frame.Text = Object("FontString", nil, frame) end
+    return frame
 end
 local function Unit(token, guid, name, player)
     local plate = Object("Frame", token)
@@ -68,12 +79,24 @@ C_NamePlate = {
     GetNamePlateForUnit = function(unit) return units[unit] and units[unit].plate end,
 }
 local reads = 0
-C_UnitAuras = {GetAuraDataByIndex = function(unit, index, filter)
-    assert(filter == "HARMFUL")
+local spellVisibility = {}
+C_Secrets = {
+    ShouldAurasBeSecret = function()
+        for _, data in pairs(units) do if data.restricted then return true end end
+        return false
+    end,
+    ShouldSpellAuraBeSecret = function(id)
+        if spellVisibility[id] ~= nil then return spellVisibility[id] end
+        for _, data in pairs(units) do if data.restricted then return true end end
+        return false
+    end,
+}
+C_UnitAuras = {GetAuraDataByIndex = function() error("full aura enumeration is blocked in combat") end,
+GetUnitAuraBySpellID = function(unit, id)
     reads = reads + 1
     if not units[unit] then return end
-    if units[unit].restricted then return secret end
-    return units[unit].auras[index]
+    if units[unit].restricted and spellVisibility[id] ~= false then return end
+    for _, aura in ipairs(units[unit].auras) do if aura.spellId == id then return aura end end
 end}
 function Suite.RegisterFeature(key, _, _, callback) assert(key == "nameplateDR"); toggle = callback end
 local function Event(event, ...)
@@ -99,6 +122,7 @@ end
 local enemy = Unit("nameplate1", "Player-enemy", "Enemy")
 Unit("nameplate2", "Player-friendly", "Friendly").enemy = false
 Unit("nameplate3", "Creature-1", "Mob", false)
+assert(loadfile(directory .. "/UITheme.lua"))("JmoSuite", Suite)
 assert(loadfile(directory .. "/DRSpells.lua"))("JmoSuite", Suite)
 assert(Suite.DRSpells[118][1] == 16 and Suite.DRSpells[408][1] == 128)
 assert(not Suite.DRSpells[2094] and not Suite.DRSpells[6789] and not Suite.DRSpells[19244], "non-DR spells entered the lookup")
@@ -186,6 +210,50 @@ enemy.name = secret; Event("NAME_PLATE_UNIT_ADDED", "nameplate1")
 Tick(0.1)
 assert(#Icons("nameplate1") == 0, "restricted identity was used")
 enemy.guid, enemy.name = "Player-enemy", "Enemy"
+-- Restricted full snapshots must not hide a never-secret CC from someone else.
+enemy.auras = {}; toggle(false); enemy.restricted = true; toggle(true)
+spellVisibility[853] = false
+Event("ADDON_RESTRICTION_STATE_CHANGED")
+Aura("nameplate1", 853, 300, 3, now + 3)
+icon = Icons("nameplate1")[1]
+assert(icon and icon.timer.text == "CC", "targeted readable CC was lost while all-aura reads were restricted")
+-- Losing access is not evidence that this CC ended.
+spellVisibility[853] = true
+Event("ADDON_RESTRICTION_STATE_CHANGED")
+enemy.auras = {}; Event("UNIT_AURA", "nameplate1")
+assert(icon.timer.text == "CC", "a restricted nil result was treated as an early break")
+assert(icon.timer.color[1] < 1, "lost access to active CC timing was still shown as certain")
+spellVisibility[853] = false
+Event("ADDON_RESTRICTION_STATE_CHANGED")
+assert(icon.timer.text == "18", "a readable disappearance failed to confirm CC removal")
+assert(icon.timer.color[1] == 1, "confirmed CC removal retained an obsolete unreadable flag")
+-- Group casts with readable targets are estimates; duplicated unit aliases do not count twice.
+toggle(false); enemy.auras = {}; toggle(true)
+units.party1target = enemy
+units.raid1target = enemy
+spellVisibility[853] = true
+Event("ADDON_RESTRICTION_STATE_CHANGED")
+Event("UNIT_SPELLCAST_SUCCEEDED", "party1", "Group-Cast", 853)
+icon = Icons("nameplate1")[1]
+assert(icon and icon.stage.text == "50%" and icon.timer.text:match("^~"), "readable group cast did not produce an explicitly estimated DR")
+Event("UNIT_SPELLCAST_SUCCEEDED", "raid1", "Group-Cast", 853)
+assert(icon.stage.text == "50%", "duplicate group aliases advanced the same cast twice")
+Event("UNIT_SPELLCAST_SUCCEEDED", "party1", secret, 853)
+Event("UNIT_SPELLCAST_SUCCEEDED", "party1", "Secret-Spell", secret)
+assert(icon.stage.text == "50%", "restricted group cast payload was used")
+-- A later auto-attack MISS cannot undo a CC cast.
+toggle(false); toggle(true)
+Event("UNIT_SPELLCAST_SENT", "player", "Enemy", "Cast-melee", 853)
+Event("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-melee", 853)
+icon = Icons("nameplate1")[1]
+now = now + 0.5
+Event("UNIT_COMBAT", "nameplate1", "MISS", "", 0, 1)
+assert(icon and icon:IsVisible(), "a later melee miss rolled back the tracked CC")
+-- Restore public aura access for the settings checks below.
+enemy.restricted = false; spellVisibility[853] = nil
+units.party1target, units.raid1target = nil, nil
+toggle(false); toggle(true)
+Aura("nameplate1", 118, 108, 10, now + 10)
 -- Configuration is saved and immediately applies to visible rows.
 Event("NAME_PLATE_UNIT_ADDED", "nameplate1")
 Suite.HandleDRCommand("offset 12 -45"); Suite.HandleDRCommand("size 36")
@@ -195,8 +263,31 @@ Suite.HandleDRCommand("size 1000"); assert(JmoSuiteDB.nameplateDRLayout.size == 
 Suite.HandleDRCommand("npcs on")
 assert(#Icons("nameplate3") == 1, "optional NPC tracking did not enable")
 Suite.HandleDRCommand("test"); Tick(21)
+-- The menu's DR settings edit the same live layout as the commands.
+combat = false
+Suite.OpenDRSettings()
+local fields, apply, reset, npcs, window = {}, nil, nil, nil, nil
+for _, frame in ipairs(frames) do
+    if frame.name == "JmoSuiteDRSettings" then window = frame end
+    if frame.kind == "EditBox" then fields[#fields + 1] = frame end
+    if frame.kind == "CheckButton" then npcs = frame end
+    if frame.kind == "Button" and frame.text == "Apply & preview" then apply = frame end
+    if frame.kind == "Button" and frame.text == "Reset" then reset = frame end
+end
+assert(window and #fields == 3 and apply and reset and npcs)
+fields[1]:SetText("15"); fields[2]:SetText("-50"); fields[3]:SetText("40"); npcs:SetChecked(false)
+apply.scripts.OnClick()
+assert(JmoSuiteDB.nameplateDRLayout.x == 15 and JmoSuiteDB.nameplateDRLayout.y == -50 and JmoSuiteDB.nameplateDRLayout.size == 40)
+assert(JmoSuiteDB.nameplateDRLayout.npcs == false)
+fields[1]:SetText("bad input"); fields[2]:SetText("99"); apply.scripts.OnClick()
+assert(JmoSuiteDB.nameplateDRLayout.y == -50, "invalid form partially changed the layout")
+combat = true; fields[1]:SetText("99"); apply.scripts.OnClick()
+assert(JmoSuiteDB.nameplateDRLayout.x == 15, "settings form applied during combat")
+combat = false; reset.scripts.OnClick()
+assert(JmoSuiteDB.nameplateDRLayout.x == 0 and JmoSuiteDB.nameplateDRLayout.y == -18 and JmoSuiteDB.nameplateDRLayout.size == 28)
+assert(fields[1]:GetText() == "0" and fields[2]:GetText() == "-18", "reset did not refresh the form")
 toggle(false)
 for _, frame in ipairs(frames) do if frame.image then assert(not frame:IsVisible(), "disabled DR left icons visible") end end
 for _, timer in ipairs(timers) do assert(timer.cancelled, "disabled DR left a ticker running") end
 local before = reads; Event("UNIT_AURA", "nameplate1"); assert(reads == before)
-print("PASS: DR stages/reset, early breaks, cast/aura deduplication, PvP estimates/misses, secret guards, category separation, plate reuse, thin borders, positioning and zero aura polling.")
+print("PASS: targeted combat CC reads, restriction transitions, group/pet estimates, cast deduplication, melee miss guards, DR stages/reset, early breaks, identity guards, thin borders, settings and zero aura polling.")

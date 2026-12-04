@@ -17,6 +17,7 @@ local function Load()
         cards[key], missing[key] = card, true
         function card:IsShown() return self.shown end
         function card:Hide() self.shown = false end
+        Suite.TrackReminderFrame(card)
         Suite.RegisterReminderSnooze(key, function()
             notified = notified + 1
             card.shown = missing[key] and not Suite.RemindersSnoozed()

@@ -5,13 +5,15 @@ $ErrorActionPreference = 'Stop'
 if (-not $DataDirectory) {
     $DataDirectory = Join-Path ([IO.Path]::GetTempPath()) ('jmo-food-' + [guid]::NewGuid())
     New-Item -ItemType Directory -Path $DataDirectory | Out-Null
-    foreach ($table in @('Item', 'ItemSparse', 'ItemEffect', 'ItemXItemEffect', 'SpellName', 'SpellEffect')) {
+    $tables = @('SpellName', 'SpellEffect', 'Item', 'ItemSparse', 'ItemEffect', 'ItemXItemEffect')
+    foreach ($table in $tables) {
         Invoke-WebRequest -Uri "https://wago.tools/db2/$table/csv?build=$Build" -OutFile (Join-Path $DataDirectory "$table.csv")
     }
 }
 function Read-Table([string]$Name) { Import-Csv -LiteralPath (Join-Path $DataDirectory "$Name.csv") }
+$spellNames = @(Read-Table 'SpellName')
 $foodSpells = @{}
-Read-Table 'SpellName' | Where-Object { $_.Name_lang -like 'Well Fed*' -or $_.Name_lang -eq 'Nutritious Food' } |
+$spellNames | Where-Object { $_.Name_lang -like 'Well Fed*' -or $_.Name_lang -eq 'Nutritious Food' } |
     ForEach-Object { $foodSpells[$_.ID] = $true }
 $effects = Read-Table 'SpellEffect'
 # Follow indirect trigger chains as well as direct Well Fed grants.

@@ -1,5 +1,22 @@
 [
   {
+    "version": "2.20.0",
+    "changes": [
+      "Reminders now share a compact scrolling window with one Snooze all 5m button. Move it through /jmo > Reminders; its position saves per character.",
+      "Reminder actions can eat the suggested food, cast a missing self buff, apply a weapon stone, or enable gathering tracking. Either herbs or minerals satisfies the tracking reminder.",
+      "Refreshed the interface with charcoal surfaces, warm gold accents, consistent controls, searchable settings, and inline configuration buttons.",
+      "Added a first-run recommended-settings setup with individual checkboxes, one-time application, and restoration of previous settings.",
+      "Added independent switches to hide the resource bar and disable all Jmo nameplate modifications while preserving individual feature choices.",
+      "Added a larger circular drinking indicator with a blue remaining-time ring and an additional food icon when also eating. Removed the unreliable Well Fed countdown; a small alert confirms when Well Fed is gained.",
+      "Campfire progress remains a separate display. Weapon and gathering reminder cards now size and align consistently; armor reminders remember your last learned armor choice and detect higher ranks.",
+      "Active buff columns use Blizzard's native aura display for combat visibility, support spell ranks, and accept buffs cast by other players.",
+      "Added a movable missing Battle Shout warning and glowing Overpower / Victory Rush alerts for warriors, without a WeakAuras dependency.",
+      "Loot rolls default to one-third up the screen, with a draggable handle in Edit Mode and a Jmo preview. Disable LootRollMover to use Jmo's positioning.",
+      "Added the bundled Jmo Edit Mode layout import and a clearer combat badge beneath the player portrait.",
+      "Fixed indoor minimap blackouts, nameplate toggle/restoration issues, and control styling errors. Gathering glints no longer change interaction targeting; they require an existing game-provided interaction plate."
+    ]
+  },
+  {
     "version": "2.19.0",
     "changes": [
       "Initial public package of Jmo Suite for WoW Forever, licensed under MIT.",

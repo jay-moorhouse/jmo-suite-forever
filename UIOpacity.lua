@@ -6,6 +6,7 @@ local refreshQueued = false
 local pinnedNameplates = setmetatable({}, { __mode = "k" })
 local pendingUnits, pendingFrames = {}, {}
 local fullRefresh = false
+local function PlatesEnabled() return not Suite.NameplatesEnabled or Suite.NameplatesEnabled() end
 
 local function Readable(value) return not issecretvalue or not issecretvalue(value) end
 
@@ -14,32 +15,58 @@ local function CanChangePlate(frame)
 end
 
 local function PinNameplateFrame(frame)
+    if not PlatesEnabled() then return end
     if not CanChangePlate(frame) then return end
     local ignore, alpha = frame:IsIgnoringParentAlpha(), frame:GetAlpha()
-    if not Readable(ignore) or ignore ~= true then frame:SetIgnoreParentAlpha(true) end
-    if not Readable(alpha) or alpha ~= 1 then frame:SetAlpha(1) end
-    if pinnedNameplates[frame] then return end
-    pinnedNameplates[frame] = true
-    local updating = false
+    if not Readable(ignore) or not Readable(alpha) then return end
+    local state=pinnedNameplates[frame]
+    if state then
+        state.updating=true
+        if ignore~=true then frame:SetIgnoreParentAlpha(true) end
+        if alpha~=1 then frame:SetAlpha(1) end
+        state.updating=false
+        return
+    end
+    state={ignore=ignore,alpha=alpha}; pinnedNameplates[frame]=state
+    if ignore~=true then frame:SetIgnoreParentAlpha(true) end
+    if alpha~=1 then frame:SetAlpha(1) end
     local function KeepOpaque(self, value, ignoreParent)
+        if state.updating then return end
+        if Readable(value) then
+            if ignoreParent then state.ignore=value else state.alpha=value end
+        end
+        if not PlatesEnabled() then return end
         if Readable(value) and ((ignoreParent and value == true) or (not ignoreParent and value == 1)) then return end
-        if updating or not CanChangePlate(self) then return end
-        updating = true
+        if not CanChangePlate(self) then return end
+        state.updating = true
         -- Do not inspect alpha arguments: combat values can be restricted.
         if ignoreParent then self:SetIgnoreParentAlpha(true) else self:SetAlpha(1) end
-        updating = false
+        state.updating = false
     end
     hooksecurefunc(frame, "SetAlpha", function(self, value) KeepOpaque(self, value, false) end)
     hooksecurefunc(frame, "SetIgnoreParentAlpha", function(self, value) KeepOpaque(self, value, true) end)
 end
 
 local function PinPlate(plate)
+    if not PlatesEnabled() then return end
     if not plate or (plate.IsForbidden and plate:IsForbidden()) then return end
     PinNameplateFrame(plate)
     PinNameplateFrame(plate.UnitFrame)
 end
 
 local function RefreshNameplates()
+    if not PlatesEnabled() then
+        for frame,state in pairs(pinnedNameplates) do
+            if CanChangePlate(frame) then
+                state.updating=true
+                local alpha,ignore=frame:GetAlpha(),frame:IsIgnoringParentAlpha()
+                if not Readable(alpha) or alpha~=state.alpha then frame:SetAlpha(state.alpha) end
+                if not Readable(ignore) or ignore~=state.ignore then frame:SetIgnoreParentAlpha(state.ignore) end
+                state.updating=false
+            end
+        end
+        return
+    end
     if not C_NamePlate or not C_NamePlate.GetNamePlates then return end
     for _, plate in ipairs(C_NamePlate.GetNamePlates()) do
         PinPlate(plate)
@@ -70,6 +97,9 @@ local function Apply(refreshPlates)
     local percent = JmoSuiteDB.uiOpacity
     if percent < 100 then
         -- Ignore inherited alpha, preserving each frame's own fades and opacity.
+        -- The native indoor minimap renderer can turn black below full alpha.
+        -- Exclude the terrain widget itself; its surrounding artwork may fade.
+        Exclude(_G.Minimap)
         Exclude(_G.CompactRaidFrameContainer)
         Exclude(_G.CompactRaidFrameManager)
         Exclude(_G.RaidFrame)
@@ -122,6 +152,7 @@ local function SetOpacity(value)
     JmoSuiteDB.uiOpacity = Normalize(value)
     Apply(false)
 end
+Suite.RefreshNameplateOpacity = function() QueueRefresh() end
 
 function Suite.InitializeOpacity()
     JmoSuiteDB.uiOpacity = Normalize(JmoSuiteDB.uiOpacity)
@@ -138,6 +169,7 @@ end
 
 function Suite.CreateOpacityOptions(panel, y)
     local slider = CreateFrame("Slider", "JmoSuiteUIOpacitySlider", panel, "OptionsSliderTemplate")
+    Suite.StyleSlider(slider)
     slider:SetPoint("TOPLEFT", 50, y - 18)
     slider:SetWidth(260)
     slider:SetMinMaxValues(20, 100)
@@ -161,9 +193,9 @@ function Suite.CreateOpacityOptions(panel, y)
     help:SetPoint("TOPLEFT", slider, "BOTTOMLEFT", 0, -24)
     help:SetPoint("RIGHT", panel, "RIGHT", -24, 0)
     help:SetJustifyH("LEFT")
-    help:SetText("Fade maps, bars, menus, bags, chat and unit frames. Nameplates stay at 100%; Blizzard raid frames keep their own opacity.\nChanges during combat apply when combat ends. Set 100% to restore normal UI opacity.")
+    help:SetText("Fade maps, bars, menus, bags, chat and unit frames. Minimap terrain stays opaque; raid frames keep their opacity. Nameplates stay opaque when Nameplate modifications is enabled.\nCombat changes apply afterward. Set 100% to restore normal UI opacity.")
 
-    local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    local reset = Suite.CreateButton(nil, panel)
     reset:SetSize(100, 22)
     reset:SetPoint("LEFT", slider, "RIGHT", 24, 0)
     reset:SetText("Reset (100%)")

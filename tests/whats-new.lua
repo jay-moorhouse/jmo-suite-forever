@@ -19,16 +19,18 @@ local function Object(kind, name, parent)
     function object:SetWidth(value) self.width = value end
     function object:SetHeight(value) self.height = value end
     function object:CreateFontString() return Object("FontString", nil, self) end
+    function object:CreateTexture() return Object("Texture", nil, self) end
     function object:Show() assert(not combat, "popup opened during combat"); self.shown = true; shown = shown + 1 end
     function object:Hide() self.shown = false end
     for _, method in ipairs({"SetSize", "SetPoint", "SetFrameStrata", "SetClampedToScreen", "SetMovable",
         "EnableMouse", "RegisterForDrag", "SetBackdrop", "SetBackdropColor", "SetBackdropBorderColor",
-        "SetJustifyH", "SetTextColor", "StartMoving", "StopMovingOrSizing"}) do object[method] = function() end end
+        "SetJustifyH", "SetTextColor", "StartMoving", "StopMovingOrSizing", "SetAllPoints", "SetColorTexture"}) do object[method] = function() end end
     return object
 end
 CreateFrame = Object
 local function Load()
-    assert(loadfile(directory .. "/ReleaseNotes.lua"))("JmoSuite", Suite)
+    assert(loadfile(directory .. "/UITheme.lua"))("JmoSuite", Suite)
+assert(loadfile(directory .. "/ReleaseNotes.lua"))("JmoSuite", Suite)
     assert(loadfile(directory .. "/WhatsNew.lua"))("JmoSuite", Suite)
 end
 local function Event(event)
@@ -48,7 +50,7 @@ end
 Load()
 local notes = Suite.UpdateNotesSince("2.17.2", "2.19.0")
 assert(#notes == 3 and notes[1].version == "2.19.0" and notes[3].version == "2.17.4", "skipped release selection failed")
-assert(#Suite.UpdateNotesSince("2.9.0", "2.19.0") == #Suite.ReleaseNotes, "versions compared lexicographically")
+assert(#Suite.UpdateNotesSince("2.9.0", Suite.ReleaseNotes[1].version) == #Suite.ReleaseNotes, "versions compared lexicographically")
 assert(#Suite.UpdateNotesSince("2.19.0", "2.19.0") == 0)
 assert(#Suite.UpdateNotesSince("2.19.0", "2.18.0") == 0, "downgrade selected newer notes")
 assert(#Suite.UpdateNotesSince(nil, "2.19.0") == 1, "first install showed entire development history")
@@ -84,4 +86,14 @@ assert(JmoSuiteWhatsNew.shown and not Content():find("Version 2.19.0", 1, true),
 assert(JmoSuiteDB.lastSeenVersion == "2.19.0", "manual viewing lowered acknowledged version")
 current = "2.19.0"; Reload(); Event("PLAYER_ENTERING_WORLD")
 assert(not JmoSuiteWhatsNew, "reinstalling acknowledged version replayed popup")
+-- The packaged release must also upgrade from the previous public version once.
+current = Suite.ReleaseNotes[1].version
+if current ~= "2.19.0" then
+    Reload(); Event("PLAYER_ENTERING_WORLD")
+    assert(JmoSuiteWhatsNew and JmoSuiteWhatsNew.shown and JmoSuiteDB.lastSeenVersion==current,
+        "latest release was not announced after upgrading from 2.19.0")
+    assert(Content():find("Version "..current,1,true), "latest release changes missing from popup")
+    Reload(); Event("PLAYER_ENTERING_WORLD")
+    assert(not JmoSuiteWhatsNew,"latest release popup repeated after reload")
+end
 print("PASS: account-wide one-time update popup, skipped/semantic versions, combat deferral, reload/alt persistence, manual reopen and downgrade handling.")

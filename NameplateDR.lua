@@ -4,6 +4,8 @@ local _, Suite = ...
 local events = CreateFrame("Frame")
 local enabled, ticker, previewUntil = false, nil, nil
 local units, records, rows, casts = {}, {}, {}, {}
+local resolvedCasts = {}
+local readableSpells, readableUntil, readableMode
 local Render, Tick
 local categories = {
     [1] = "Root", [2] = "Taunt", [4] = "Stun", [8] = "Charm", [16] = "Incapacitate",
@@ -37,7 +39,7 @@ local function Identity(unit)
     local guid = UnitGUID(unit)
     if Text(guid) then return guid, full end
     -- Names are used only if the game supplies them as ordinary, readable text.
-    if full then return "name:" .. full, full end
+    if player and full and Readable(realm) and name ~= UNKNOWNOBJECT then return "name:" .. full, full end
 end
 local function Record(unit)
     local key, name = Identity(unit)
@@ -68,24 +70,47 @@ local function LatestEnd(state)
     for _, aura in pairs(state.active) do latest = math.max(latest or 0, aura.ends) end
     return latest
 end
+local function ReadableSpells()
+    local now = GetTime()
+    local restricted = InCombatLockdown()
+    if C_Secrets and C_Secrets.ShouldAurasBeSecret then
+        local value = C_Secrets.ShouldAurasBeSecret()
+        restricted = not Readable(value) or value ~= false
+    end
+    if readableSpells and readableMode == restricted and now < readableUntil then return readableSpells end
+    local ids = {}
+    for id, data in pairs(Suite.DRSpells) do
+        if categories[data[1]] then
+            local readable = not restricted
+            if C_Secrets and C_Secrets.ShouldSpellAuraBeSecret then
+                local value = C_Secrets.ShouldSpellAuraBeSecret(id)
+                readable = Readable(value) and value == false
+            end
+            if readable then ids[#ids + 1] = id end
+        end
+    end
+    readableSpells, readableUntil, readableMode = ids, now + 0.25, restricted
+    return ids
+end
 local function Observe(unit, initial)
     local record = Record(unit)
-    if not record or not C_UnitAuras or not C_UnitAuras.GetAuraDataByIndex then return end
-    local seen, observed = {}, {}
-    -- Build a complete readable snapshot before treating any aura as removed.
-    for index = 1, 255 do
-        local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, index, "HARMFUL")
-        if not ok or not Readable(aura) then return end
-        if not aura then break end
-        if type(aura) ~= "table" or not Readable(aura.spellId) then return end
-        local data = Numeric(aura.spellId) and Suite.DRSpells[aura.spellId]
-        if data and categories[data[1]] then
-            local instance = aura.auraInstanceID
-            if not Numeric(instance) then instance = "spell:" .. aura.spellId end
-            seen[instance] = true
-            observed[#observed + 1] = {instance = instance, spell = aura.spellId, aura = aura, data = data}
+    if not record or not C_UnitAuras or not C_UnitAuras.GetUnitAuraBySpellID then return end
+    local seen, observed, checked = {}, {}, {}
+    -- Targeted queries can read never-secret CC in combat. Full aura-list
+    -- enumeration requires unrestricted access and must not be used here.
+    -- Missing data only ends a spell that was explicitly readable this scan.
+    for _, id in ipairs(ReadableSpells()) do
+        local ok, aura = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
+        if ok and Readable(aura) and (aura == nil or (type(aura) == "table" and Readable(aura.isHelpful))) then
+            checked[id] = true
         end
-        if index == 255 then return end
+        if ok and Readable(aura) and type(aura) == "table" and Readable(aura.isHelpful) and aura.isHelpful ~= true then
+            local data = Suite.DRSpells[id]
+            local instance = aura.auraInstanceID
+            if not Numeric(instance) then instance = "spell:" .. id end
+            seen[instance] = true
+            observed[#observed + 1] = {instance = instance, spell = id, aura = aura, data = data}
+        end
     end
     local now, changed = GetTime(), false
     for _, observation in ipairs(observed) do
@@ -113,10 +138,13 @@ local function Observe(unit, initial)
         state.resetAt = (LatestEnd(state) or now) + Settings().reset
     end
     for _, state in pairs(record.groups) do
-        local removed = false
-        for instance in pairs(state.active) do
-            if not seen[instance] then state.active[instance] = nil; removed = true; changed = true end
+        local removed, hidden = false, false
+        for instance, active in pairs(state.active) do
+            if checked[active.spell] and not seen[instance] then state.active[instance] = nil; removed = true; changed = true end
+            if not checked[active.spell] then active.unreadable = true end
+            if state.active[instance] and active.unreadable then hidden = true end
         end
+        state.hidden = hidden
         if removed then state.resetAt = (LatestEnd(state) or now) + Settings().reset end
     end
     if changed then Arm() end
@@ -172,7 +200,7 @@ local function PaintRow(row, groups, anchor, preview)
             local active = next(state.active) ~= nil
             local label = active and "CC" or ((state.estimated and "~" or "") .. math.ceil(state.resetAt - GetTime()))
             if icon.timeText ~= label then icon.timer:SetText(label); icon.timeText = label end
-            local shade = state.estimated and 0.65 or 1
+            local shade = (state.estimated or state.hidden) and 0.65 or 1
             if icon.shade ~= shade then icon.timer:SetTextColor(shade, shade, shade, 1); icon.shade = shade end
             if not icon:IsShown() then icon:Show() end
         end
@@ -215,13 +243,19 @@ Tick = function()
     local now, any = GetTime(), false
     for key, record in pairs(records) do
         for category, state in pairs(record.groups) do
-            for instance, aura in pairs(state.active) do if aura.ends <= now then state.active[instance] = nil end end
+            for instance, aura in pairs(state.active) do
+                if aura.ends <= now then
+                    if aura.unreadable then state.estimated = true end
+                    state.active[instance] = nil
+                end
+            end
             if state.pending and state.pending.ends <= now then state.pending = nil end
             if state.resetAt <= now then record.groups[category] = nil else any = true end
         end
         if not next(record.groups) then records[key] = nil end
     end
     for cast, pending in pairs(casts) do if now - pending.time > 15 then casts[cast] = nil end end
+    for cast, at in pairs(resolvedCasts) do if now - at > 15 then resolvedCasts[cast] = nil end end
     any = any or next(casts) ~= nil
     if previewUntil and now >= previewUntil then previewUntil = nil; if rows.preview then rows.preview.frame:Hide() end end
     Render()
@@ -249,6 +283,8 @@ local function Estimate(castGUID, spellID)
     casts[castGUID] = nil
     local data = Suite.DRSpells[spellID]
     if not pending or not data or not categories[data[1]] then return end
+    if resolvedCasts[castGUID] then return end
+    resolvedCasts[castGUID] = GetTime()
     local record = records[pending.key]
     if not record then record = {groups = {}}; records[pending.key] = record end
     local state, now = Group(record, data[1]), GetTime()
@@ -269,7 +305,8 @@ local function Clear()
     if ticker then ticker:Cancel(); ticker = nil end
     previewUntil = nil
     for _, row in pairs(rows) do row.frame:Hide() end
-    wipe(units); wipe(records); wipe(casts)
+    wipe(units); wipe(records); wipe(casts); wipe(resolvedCasts)
+    readableSpells, readableUntil, readableMode = nil, nil, nil
 end
 local function RefreshPlates()
     if not C_NamePlate or not C_NamePlate.GetNamePlates then return end
@@ -283,7 +320,9 @@ local function RejectEstimate(unit)
     if not record then return end
     local match, matchCategory
     for category, state in pairs(record.groups) do
-        if state.pending and GetTime() - state.pending.time < 1.5 then
+        -- Later MISS feedback can belong to an auto-attack started by the CC.
+        -- It cannot safely disprove that spell's application.
+        if state.pending and GetTime() - state.pending.time <= 0.2 then
             if match then return end -- Combat feedback has no spell ID; do not guess between casts.
             match, matchCategory = state, category
         end
@@ -308,23 +347,41 @@ events:SetScript("OnEvent", function(_, event, unit, arg2, arg3, arg4)
         units[changedUnit] = nil
         Observe(changedUnit, true)
     elseif event == "UNIT_SPELLCAST_SENT" then
-        if (unit == "player" or unit == "pet") and Text(arg3) and Numeric(arg4) and Suite.DRSpells[arg4] then
+        if Text(unit) and (unit == "player" or unit == "pet") and Text(arg3) and Numeric(arg4) and Suite.DRSpells[arg4] then
             local key = Destination(arg2)
             if key then casts[arg3] = {key = key, time = GetTime()}; Arm() end
         end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        if (unit == "player" or unit == "pet") and Text(arg2) and Numeric(arg3) then Estimate(arg2, arg3) end
+        if Text(unit) and Text(arg2) and Numeric(arg3) and Suite.DRSpells[arg3] then
+            -- Pet/group cast IDs and target identity must both be public. A
+            -- current target is weaker evidence than an observed aura, so the
+            -- normal estimated/grey rendering remains in force.
+            local group = unit:match("^party%d+$") or unit:match("^raid%d+$") or
+                unit:match("^partypet%d+$") or unit:match("^raidpet%d+$")
+            if not casts[arg2] and not resolvedCasts[arg2] and (unit == "pet" or group) then
+                local key = Identity(unit .. "target")
+                if key then casts[arg2] = {key = key, time = GetTime()} end
+            end
+            if unit == "player" or unit == "pet" or group then Estimate(arg2, arg3) end
+        end
     elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
         if Text(arg2) then casts[arg2] = nil end
     elseif event == "UNIT_COMBAT" then
         if (Text(arg2) and (arg2 == "IMMUNE" or arg2 == "RESIST" or arg2 == "MISS")) or
             (Text(arg3) and (arg3 == "IMMUNE" or arg3 == "RESIST")) then RejectEstimate(unit) end
     elseif event == "PLAYER_ENTERING_WORLD" then Clear(); RefreshPlates() end
+    if event == "ADDON_RESTRICTION_STATE_CHANGED" or event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_REGEN_DISABLED" then
+        readableSpells = nil
+        for observedUnit in pairs(units) do Observe(observedUnit) end
+    end
 end)
 
 function Suite.HandleDRCommand(message)
     local command, rest = (message or ""):match("^%s*(%S*)%s*(.-)%s*$")
     command = command:lower()
+    if command=="test" and Suite.NameplatesEnabled and not Suite.NameplatesEnabled() then
+        print("Jmo Suite: enable Nameplate modifications before previewing DR icons."); return
+    end
     local db = Settings()
     if command == "offset" then
         local x, y = rest:match("^(%-?[%d%.]+)%s+(%-?[%d%.]+)$")
@@ -359,8 +416,66 @@ function Suite.HandleDRCommand(message)
     end
     Settings(); Render()
 end
+local settingsWindow, settingsFields, settingsNPCs
+function Suite.OpenDRSettings()
+    if InCombatLockdown() then print("Jmo Suite: open DR settings after combat."); return end
+    local function Fill()
+        local db = Settings()
+        for key, field in pairs(settingsFields) do field:SetText(tostring(db[key])) end
+        settingsNPCs:SetChecked(not not db.npcs)
+    end
+    if not settingsWindow then
+        settingsWindow = CreateFrame("Frame", "JmoSuiteDRSettings", UIParent, "BackdropTemplate")
+        settingsWindow:SetSize(430, 280); settingsWindow:SetPoint("CENTER")
+        settingsWindow:SetFrameStrata("DIALOG"); settingsWindow:EnableMouse(true)
+        Suite.StylePanel(settingsWindow)
+        Suite.PrepareWindow(settingsWindow, "JmoSuiteDRSettings")
+        local title = settingsWindow:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 20, -18); title:SetText("Nameplate DR settings")
+        local help = settingsWindow:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        help:SetPoint("TOPLEFT", 20, -48)
+        help:SetText("Position icons below enemy nameplates.\nNegative vertical offset moves them down.")
+        settingsFields = {}
+        for index, spec in ipairs({{"x", "Horizontal offset (-500 to 500)"}, {"y", "Vertical offset (-500 to 500)"}, {"size", "Icon size (16 to 64)"}}) do
+            local label = settingsWindow:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+            label:SetPoint("TOPLEFT", 20, -90 - (index - 1) * 32); label:SetText(spec[2])
+            local field = Suite.CreateEditBox(nil, settingsWindow)
+            field:SetSize(90, 24); field:SetPoint("TOPLEFT", 310, -84 - (index - 1) * 32)
+            field:SetAutoFocus(false)
+            field:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+            settingsFields[spec[1]] = field
+        end
+        settingsNPCs = CreateFrame("CheckButton", nil, settingsWindow, "UICheckButtonTemplate")
+            Suite.StyleCheckButton(settingsNPCs)
+        settingsNPCs:SetPoint("TOPLEFT", 16, -181); settingsNPCs.Text:SetText("Also track enemy NPCs")
+        local function Button(text, x, width, fn)
+            local button = Suite.CreateButton(nil, settingsWindow)
+            button:SetSize(width, 26); button:SetPoint("TOPLEFT", x, -230)
+            button:SetText(text); button:SetScript("OnClick", fn)
+            if text == "Apply & preview" then Suite.StylePrimaryButton(button) end
+        end
+        Button("Apply & preview", 20, 170, function()
+            if InCombatLockdown() then print("Jmo Suite: change DR settings after combat."); return end
+            local values = {}
+            for key, field in pairs(settingsFields) do
+                values[key] = tonumber(field:GetText())
+                if not Numeric(values[key]) then print("Jmo Suite: enter a number for each DR setting."); return end
+            end
+            local db = Settings()
+            for key, value in pairs(values) do db[key] = value end
+            Suite.HandleDRCommand(settingsNPCs:GetChecked() and "npcs on" or "npcs off")
+            Fill(); Suite.HandleDRCommand("test")
+        end)
+        Button("Reset", 202, 90, function()
+            if InCombatLockdown() then return end
+            Suite.HandleDRCommand("reset"); Fill(); Suite.HandleDRCommand("test")
+        end)
+        Button("Close", 304, 106, function() settingsWindow:Hide() end)
+    end
+    Fill(); settingsWindow:Show()
+end
 Suite.RegisterFeature("nameplateDR", "Diminishing returns on enemy nameplates",
-    "Thin-bordered CC icons below enemy players: next duration (50%, 25%, IMM) and an 18-second reset after CC ends. Readable enemy auras confirm timing; your targeted casts supply grey ~ estimates when auras are hidden. /jmo dr configures offsets, size and preview.",
+    "Thin-bordered CC icons below enemy players: next duration (50%, 25%, IMM) and an 18-second reset after CC ends. Readable CC confirms timing; grey ~ timers estimate hidden auras. Configure beside this setting; preview under Tools.",
     function(value)
         enabled = value
         events:UnregisterAllEvents(); Clear()
@@ -368,7 +483,8 @@ Suite.RegisterFeature("nameplateDR", "Diminishing returns on enemy nameplates",
             Settings()
             for _, event in ipairs({"NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "UNIT_AURA", "PLAYER_ENTERING_WORLD",
                 "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED",
-                "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_COMBAT"}) do events:RegisterEvent(event) end
+                "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_COMBAT", "PLAYER_REGEN_ENABLED",
+                "PLAYER_REGEN_DISABLED", "ADDON_RESTRICTION_STATE_CHANGED"}) do events:RegisterEvent(event) end
             RefreshPlates()
         end
     end)

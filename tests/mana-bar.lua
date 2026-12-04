@@ -5,13 +5,16 @@ local queries, classReads = 0, 0
 local powerType = 0
 local playerClass = "PRIEST"
 local drinkClock, drinkAura, drinkDead, drinkListener = 100, nil, false, nil
+local foodAura
 local drinkTickers = {}
 function GetTime() return drinkClock end
 function UnitIsDeadOrGhost() return drinkDead end
-function Suite.GetSpellName(id) return ({[430] = "Localized Drink", [57073] = "Localized Refreshment"})[id] end
+function Suite.GetSpellName(id) return ({[430] = "Localized Drink", [433] = "Localized Food", [57073] = "Localized Refreshment"})[id] end
 function Suite.GetPlayerBuffs()
     assert(not combat, "drinking progress read auras during combat")
-    return {auras = drinkAura and {[drinkAura.name] = drinkAura} or {}}
+    local auras = drinkAura and {[drinkAura.name] = drinkAura} or {}
+    if foodAura then auras[foodAura.name] = foodAura end
+    return {auras = auras}
 end
 function Suite.WatchPlayerBuffs(key, callback) assert(key == "drinking"); drinkListener = callback end
 function Suite.UnwatchPlayerBuffs(key) assert(key == "drinking"); drinkListener = nil end
@@ -84,6 +87,9 @@ local function Control(kind, name, parent)
     function frame:SetValue(value) self.rawValue, self.value = value, NativeValue(value) end
     function frame:SetStatusBarColor(...) self.color = {...} end
     function frame:SetMinMaxValues(low, high) self.minimum, self.maximum = low, high end
+    function frame:SetReverseFill(value) self.reverseFill = value end
+    function frame:SetReverse(value) self.reverse = value end
+    function frame:SetCooldown(start, duration) self.start, self.duration = start, duration; self.cooldownCalls = (self.cooldownCalls or 0) + 1 end
     function frame:ClearAllPoints() self.points = {} end
     function frame:EnableMouse(value) self.mouseEnabled = value end
     function frame:SetFrameStrata(value) self.strata = value end
@@ -94,7 +100,9 @@ local function Control(kind, name, parent)
     function frame:Show() self.shown = true end
     function frame:IsShown() return self.shown end
     function frame:CreateFontString() return Control("FontString", nil, self) end
-    function frame:CreateTexture() return Control("Texture", nil, self) end
+    function frame:CreateTexture(name) return Control("Texture", name, self) end
+    function frame:CreateMaskTexture() return Control("MaskTexture", nil, self) end
+    function frame:AddMaskTexture(mask) self.mask = mask end
     function frame:SetVertexColor(...) self.color = {...} end
     function frame:SetDesaturated(value) self.desaturated = value end
     function frame:StartMoving() assert(not combat); self.moving = true end
@@ -102,7 +110,20 @@ local function Control(kind, name, parent)
     function frame:StopMovingOrSizing() self.moving, self.sizing = false, false end
     for _, method in ipairs({"SetClampedToScreen", "SetMovable", "SetResizable", "SetResizeBounds",
         "SetBackdrop", "SetBackdropColor", "SetBackdropBorderColor", "RegisterForDrag", "SetStatusBarTexture",
-        "SetNormalTexture", "SetHighlightTexture", "SetPushedTexture", "SetTexture", "SetTexCoord", "SetWidth", "SetHeight", "SetAllPoints", "SetColorTexture"}) do frame[method] = function() end end
+        "SetNormalTexture", "SetHighlightTexture", "SetPushedTexture", "SetTexture", "SetTexCoord", "SetWidth", "SetHeight", "SetAllPoints", "SetColorTexture",
+        "SetDrawEdge", "SetDrawBling", "SetSwipeColor", "SetHideCountdownNumbers", "SetUseCircularEdge", "SetSwipeTexture", "SetFont"}) do frame[method] = function() end end
+    if kind == "Button" then
+        frame.nativeTextures = {}
+        for _, state in ipairs({"Normal", "Pushed", "Highlight", "Disabled"}) do
+            frame["Set" .. state .. "Texture"] = function(_, asset)
+                assert(asset ~= nil, "Forever button texture setters require an asset")
+            end
+            frame["Get" .. state .. "Texture"] = function(self)
+                if not self.nativeTextures[state] then self.nativeTextures[state] = Control("Texture", nil, self) end
+                return self.nativeTextures[state]
+            end
+        end
+    end
     return frame
 end
 CreateFrame = Control
@@ -115,6 +136,7 @@ local function Fire(event, unit, power)
     for _, frame in ipairs(frames) do if frame.events[event] then frame.scripts.OnEvent(frame, event, unit, power) end end
 end
 local function Event(event, unit, power) Fire(event, unit, power); Flush() end
+assert(loadfile(directory .. "/UITheme.lua"))("JmoSuite", Suite)
 assert(loadfile(directory .. "/ActionBarMana.lua"))("JmoSuite", Suite)
 -- Initial setup waits for combat to finish, without modifying any Blizzard UI.
 combat = true; toggle(true); Flush()
@@ -127,6 +149,9 @@ for _, frame in ipairs(frames) do
     if frame.text == "Done" then done = frame end
 end
 assert(display and display.width == 400 and display.height == 12 and display.parent == UIParent)
+for _, state in ipairs({"Normal", "Pushed", "Highlight", "Disabled"}) do
+    assert(done.nativeTextures[state].alpha == 0, "shared button theme left a native state texture visible")
+end
 assert(display.points[1][2] == UIParent and not display.mouseEnabled)
 assert(fill.minimum == 0 and fill.maximum == 1 and fill.value == 1 and display.alpha == 0)
 fraction = 0.6; Event("UNIT_POWER_FREQUENT", "player", "MANA")
@@ -150,22 +175,35 @@ local drinkProgress = JmoSuiteDrinkingProgress
 assert(drinkListener and not drinkProgress.shown and #drinkTickers == 0)
 drinkAura = {name = "Localized Drink", duration = 30, expirationTime = 125}
 drinkListener(); Flush()
-assert(drinkProgress.shown and drinkProgress.value == 5 and drinkLabel.text == "Drinking: 25s",
+assert(drinkProgress.kind == "Cooldown" and drinkProgress.shown and drinkProgress.start == 95 and drinkProgress.duration == 30 and drinkProgress.reverse == false and drinkLabel.text == "25s",
     "drinking progress restarted the aura or ignored localization")
 assert(display.alpha == 1, "drinking indicator disappeared at full mana")
 local firstDrinkTicker = drinkTickers[#drinkTickers]
 drinkClock = 101; firstDrinkTicker.callback()
-assert(drinkLabel.text == "Drinking: 24s" and drinkProgress.value == 6)
+assert(drinkLabel.text == "24s" and drinkProgress.cooldownCalls == 1, "radial drinking cooldown restarted on a text tick")
+assert(not JmoSuiteDrinkingFoodIcon.shown, "drinking alone showed a food symbol")
+foodAura = {name = "Localized Food", spellId = 1127, duration = 27, expirationTime = 127}
+drinkListener(); Flush()
+assert(JmoSuiteDrinkingFoodIcon.shown and drinkProgress.cooldownCalls == 1 and drinkLabel.text == "24s",
+    "adding food failed to update the drink icon or restarted its countdown")
+foodAura = nil; drinkListener(); Flush()
+assert(not JmoSuiteDrinkingFoodIcon.shown and drinkProgress.cooldownCalls == 1,
+    "food symbol remained after eating ended or reset the drink timer")
 drinkAura = nil; drinkListener(); Flush()
 assert(not drinkProgress.shown and drinkLabel.text == "" and firstDrinkTicker.cancelled and display.alpha == 0,
     "standing up left drinking progress running")
 drinkAura = {name = "Localized Refreshment", duration = 30, expirationTime = 131}
 drinkListener(); Flush()
-assert(drinkProgress.shown and drinkLabel.text == "Drinking: 30s", "food/drink refreshment was not recognized")
+assert(drinkProgress.shown and drinkProgress.start == 101 and drinkProgress.duration == 30 and drinkLabel.text == "30s", "food/drink refreshment did not start full")
+assert(JmoSuiteDrinkingFoodIcon.shown, "combined food/drink refreshment did not show both symbols")
+toggle(false)
+assert(display.alpha==0 and not drinkProgress.shown and drinkTickers[#drinkTickers].cancelled,
+    "disabling resource bar left the drink indicator or ticker active")
+toggle(true); Flush()
 combat = true; Event("PLAYER_REGEN_DISABLED")
 assert(not drinkProgress.shown and drinkTickers[#drinkTickers].cancelled, "drinking continued ticking in combat")
 combat = false; drinkClock = 105; Event("PLAYER_REGEN_ENABLED")
-assert(drinkLabel.text == "Drinking: 26s", "combat end restarted drinking")
+assert(drinkLabel.text == "26s", "combat end restarted drinking")
 drinkAura.duration = Secret(30); drinkListener(); Flush()
 assert(not drinkProgress.shown and drinkLabel.text == "", "restricted drinking duration was inspected")
 drinkAura.duration, drinkAura.expirationTime = 30, Secret(131); drinkListener(); Flush()

@@ -145,6 +145,9 @@ BINDING_NAME_JMOSUITE_TOGGLE_FRIENDLY_STYLE = "Toggle friendly names / health ba
 
 function JmoSuite_ToggleFriendlyPlateStyle()
     if not JmoSuiteDB then return end
+    if Suite.NameplatesEnabled and not Suite.NameplatesEnabled() then
+        print("Jmo Suite: enable Nameplate modifications in /jmo first."); return
+    end
     if not enabled then
         print("|cffffd100Jmo Suite:|r Enable Party class icons in AddOn options first.")
         return

@@ -5,6 +5,7 @@ local _, Suite = ...
 local enabled, queued, bagsDirty = false, false, true
 local events = CreateFrame("Frame")
 local reminder, icon, details
+local actionButtons = {}
 local owned, names, weaponKinds, requested = {}, {}, {}, {}
 local shownText, shownIcon
 local instanceID
@@ -30,7 +31,7 @@ local stoneEnchants = {[40] = true, [13] = true, [14] = true, [483] = true, [164
     [19] = true, [20] = true, [21] = true, [484] = true, [1703] = true,
     [2506] = true, [2684] = true, [7098] = true}
 local function Readable(value) return not issecretvalue or not issecretvalue(value) end
-local function Hide() if reminder and reminder:IsShown() then reminder:Hide() end end
+local function Hide() if reminder and not InCombatLockdown() and reminder:IsShown() then reminder:Hide() end end
 local function RequestItem(id)
     if requested[id] ~= nil or not C_Item.RequestLoadItemDataByID then return end
     requested[id] = true
@@ -56,7 +57,7 @@ local function ScanBags()
                             else RequestItem(id) end
                         end
                         local texture = info.iconFileID
-                        owned[id] = {name = names[id] and names[id].name or stones[id][4],
+                        owned[id] = {id = id, name = names[id] and names[id].name or stones[id][4],
                             level = names[id] and names[id].level or stones[id][2],
                             icon = Readable(texture) and texture or 134422}
                     end
@@ -116,23 +117,38 @@ local function HasEnhancement(slot)
     return false
 end
 local function CreateReminder()
-    reminder = CreateFrame("Frame", "JmoSuiteWeaponStoneReminder", UIParent, "BackdropTemplate")
-    reminder:SetSize(340, 110)
-    -- Stack above the food reminder, leaving the lower area clear for action bars.
-    reminder:SetPoint("TOP", UIParent, "CENTER", 0, 0)
-    reminder:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1})
-    reminder:SetBackdropColor(0, 0, 0, 0.85)
-    reminder:SetBackdropBorderColor(0.6, 0.45, 0.1, 1)
+    reminder = CreateFrame("Frame", "JmoSuiteWeaponStoneReminder", UIParent, "BackdropTemplate,SecureHandlerStateTemplate")
+    Suite.PrepareReminderActions(reminder)
+    reminder:SetSize(300, 86)
+    -- Shared reminder window stacks this card with the other visible reminders.
+    Suite.AnchorReminder(reminder, 4)
+    Suite.StylePanel(reminder)
     icon = reminder:CreateTexture(nil, "ARTWORK")
+    Suite.StyleIcon(icon, reminder)
     icon:SetSize(40, 40); icon:SetPoint("TOPLEFT", 9, -10)
     local heading = reminder:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     heading:SetPoint("TOPLEFT", 59, -11)
     heading:SetTextColor(1, 1, 1); heading:SetText("Apply a weapon stone")
+    Suite.AccentText(heading)
     details = reminder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     details:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -7)
     details:SetPoint("RIGHT", reminder, "RIGHT", -9, 0)
     details:SetJustifyH("LEFT"); details:SetTextColor(1, 1, 1)
-    Suite.AddReminderSnoozeButton(reminder)
+    Suite.TrackReminderFrame(reminder)
+    for index, slot in ipairs({16, 17}) do
+        local button = Suite.CreateButton("JmoSuiteWeaponStoneButton" .. slot, reminder, true)
+        button:SetSize(90, 20)
+        button:SetPoint("BOTTOMLEFT", reminder, "BOTTOMLEFT", 8 + (index - 1) * 96, 6)
+        button:SetText(slot == 16 and "Main hand" or "Off hand")
+        Suite.StylePrimaryButton(button)
+        Suite.SetButtonTooltip(button, slot == 16 and "Apply stone to main hand" or "Apply stone to off hand",
+            "Uses the stone suggested above, only for a weapon without a temporary enhancement.")
+        button:RegisterForClicks("AnyUp", "AnyDown")
+        button:SetAttribute("type1", "item")
+        button:SetAttribute("target-slot1", slot)
+        button:Hide()
+        actionButtons[slot] = button
+    end
     reminder:Hide()
 end
 local function Refresh()
@@ -146,17 +162,39 @@ local function Refresh()
     if not next(owned) then Hide(); return end
     local level = UnitLevel("player")
     if not Readable(level) or type(level) ~= "number" then Hide(); return end
-    local lines, texture = {}, nil
+    local lines, texture, actions = {}, nil, {}
     for _, hand in ipairs({{16, Enum.WeaponSlot.MainHand, "Main hand"}, {17, Enum.WeaponSlot.OffHand, "Off hand"}}) do
         local subclass = WeaponKind(hand[1])
         local item = subclass and BestStone(subclass, level)
         if item and HasEnhancement(hand[2]) == false then
             lines[#lines + 1] = hand[3] .. ": " .. item.name
             texture = texture or item.icon
+            actions[hand[1]] = item.id
         end
     end
     if #lines == 0 then Hide(); return end
     if not reminder then CreateReminder() end
+    local dual = not not (actions[16] and actions[17])
+    if reminder.dualStoneActions ~= dual then
+        reminder:SetSize(dual and 340 or 300, dual and 110 or 86)
+        reminder.dualStoneActions = dual
+    end
+    for slot, button in pairs(actionButtons) do
+        local id = actions[slot]
+        if button.stoneID ~= id then
+            button:SetAttribute("item1", id and "item:" .. id or nil)
+            button.stoneID = id
+        end
+        if id then
+            local x = dual and slot == 17 and 104 or 8
+            if button.stoneX ~= x then
+                button:ClearAllPoints()
+                button:SetPoint("BOTTOMLEFT", reminder, "BOTTOMLEFT", x, 6)
+                button.stoneX = x
+            end
+            if not button:IsShown() then button:Show() end
+        elseif button:IsShown() then button:Hide() end
+    end
     local text = table.concat(lines, "\n")
     if shownText ~= text then details:SetText(text); shownText = text end
     if shownIcon ~= texture then icon:SetTexture(texture); shownIcon = texture end
@@ -185,7 +223,7 @@ events:SetScript("OnEvent", function(_, event, value)
     Queue()
 end)
 Suite.RegisterFeature("weaponStoneReminder", "Sharpening stone / weightstone reminder",
-    "Remind you to apply a carried, usable stone to an unenhanced main/off-hand weapon. Checks weapon type and level. Hides in combat and while dead; won't suggest replacing an existing temporary enhancement.",
+    "Remind you to apply a carried, usable stone to an unenhanced main/off-hand weapon. Click Main hand or Off hand to apply it. Checks weapon type and level; hides in combat and death and preserves existing temporary enhancements.",
     function(value)
         enabled = value
         events:UnregisterAllEvents()

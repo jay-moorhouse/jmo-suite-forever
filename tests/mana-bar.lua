@@ -7,6 +7,21 @@ local playerClass = "PRIEST"
 local drinkClock, drinkAura, drinkDead, drinkListener = 100, nil, false, nil
 local foodAura
 local drinkTickers = {}
+local regenQueries, normalRegen, castingRegen = 0, 12.6, 3
+local regenTimers, spellCosts = {}, {}
+local nativeRegen, boostSpell, failNative = nil, nil, false
+local nativeRecovery, secondBoost
+Suite.IndicatorSpellAliases={[430]={430,431}, [12051]={12051,28763}}
+AnchorUtil={FlowLayoutAxis={Horizontal=1}, FlowDirection={Right=1, Down=2}}
+C_AddOns={LoadAddOn=function(name) assert(name=="Blizzard_AuraContainer"); return not failNative end}
+C_Spell = {GetSpellPowerCost = function(id)
+    if id == 999 then error("spell data unavailable") end
+    return spellCosts[id]
+end}
+function GetManaRegen()
+    regenQueries = regenQueries + 1
+    return normalRegen, castingRegen
+end
 function GetTime() return drinkClock end
 function UnitIsDeadOrGhost() return drinkDead end
 function Suite.GetSpellName(id) return ({[430] = "Localized Drink", [433] = "Localized Food", [57073] = "Localized Refreshment"})[id] end
@@ -62,6 +77,12 @@ function UnitPowerPercent(unit, power, unmodified, curve)
     return secretMode and Secret(result) or result
 end
 C_Timer = {After = function(_, callback) timers[#timers + 1] = callback end}
+C_Timer.NewTimer = function(delay, callback)
+    local timer = {delay = delay, callback = callback}
+    function timer:Cancel() self.cancelled = true end
+    regenTimers[#regenTimers + 1] = timer
+    return timer
+end
 C_Timer.NewTicker = function(interval, callback)
     local ticker = {interval = interval, callback = callback}
     function ticker:Cancel() self.cancelled = true end
@@ -93,15 +114,40 @@ local function Control(kind, name, parent)
     function frame:ClearAllPoints() self.points = {} end
     function frame:EnableMouse(value) self.mouseEnabled = value end
     function frame:SetFrameStrata(value) self.strata = value end
-    function frame:SetText(value) self.text = value end
+    function frame:SetText(value) assert(not self.nativeOwned, "addon rewrote a restricted boost marker"); self.text = value end
+    function frame:SetFormattedText(format, ...)
+        -- Model the native formatter accepting secrets without Lua inspecting them.
+        self.rawFormatArgs = {...}
+        local values = {...}
+        for i = 1, #values do values[i] = NativeValue(values[i]) end
+        self.text = string.format(format, table.unpack(values))
+    end
     function frame:SetTextColor(...) self.textColor = {...} end
     function frame:SetShown(value) self.shown = value end
     function frame:Hide() self.shown = false end
     function frame:Show() self.shown = true end
     function frame:IsShown() return self.shown end
-    function frame:CreateFontString() return Control("FontString", nil, self) end
+    function frame:CreateFontString(name) return Control("FontString", name, self) end
     function frame:CreateTexture(name) return Control("Texture", name, self) end
     function frame:CreateMaskTexture() return Control("MaskTexture", nil, self) end
+    function frame:CreateAnimationGroup()
+        local group = {playing=false, plays=0, animations={}}
+        self.pulse = group
+        function group:SetLooping(value) self.looping=value end
+        function group:Play() self.playing=true; self.plays=self.plays+1 end
+        function group:Stop() self.playing=false end
+        function group:IsPlaying() return self.playing end
+        function group:CreateAnimation(kind)
+            local animation = {kind=kind}
+            self.animations[#self.animations+1]=animation
+            function animation:SetFromAlpha(value) self.from=value end
+            function animation:SetToAlpha(value) self.to=value end
+            function animation:SetDuration(value) self.duration=value end
+            function animation:SetSmoothing(value) self.smoothing=value end
+            return animation
+        end
+        return group
+    end
     function frame:AddMaskTexture(mask) self.mask = mask end
     function frame:SetVertexColor(...) self.color = {...} end
     function frame:SetDesaturated(value) self.desaturated = value end
@@ -111,7 +157,32 @@ local function Control(kind, name, parent)
     for _, method in ipairs({"SetClampedToScreen", "SetMovable", "SetResizable", "SetResizeBounds",
         "SetBackdrop", "SetBackdropColor", "SetBackdropBorderColor", "RegisterForDrag", "SetStatusBarTexture",
         "SetNormalTexture", "SetHighlightTexture", "SetPushedTexture", "SetTexture", "SetTexCoord", "SetWidth", "SetHeight", "SetAllPoints", "SetColorTexture",
-        "SetDrawEdge", "SetDrawBling", "SetSwipeColor", "SetHideCountdownNumbers", "SetUseCircularEdge", "SetSwipeTexture", "SetFont"}) do frame[method] = function() end end
+        "SetDrawEdge", "SetDrawBling", "SetSwipeColor", "SetHideCountdownNumbers", "SetUseCircularEdge", "SetSwipeTexture", "SetFont",
+        "SetFlowLayoutAxis", "SetFlowLayoutGrowthDirection", "SetFlowLayoutAnchorPoint", "SetMouseClickEnabled", "EnableMouseMotion", "SetClipsChildren"}) do frame[method] = function() end end
+    if kind == "AuraContainer" then
+        if name=="JmoSuiteManaRecoveryNative" then nativeRecovery=frame else nativeRegen=frame end
+        function frame:AddAuraGroup(key, filter, spec)
+            assert(not combat and (key=="manaRegenBoost" or key=="manaRecovery") and filter=="HELPFUL" and spec.maxFrameCount==1)
+            local ids=spec.candidateFilters.includeSpellIDs
+            if key=="manaRecovery" then
+                assert(ids[430] and ids[431] and ids[57073] and ids[12051] and ids[28763] and not ids[29166] and not ids[1270842],
+                    "triple chevrons were not exclusive to drinking/refreshment and Evocation ranks")
+            else
+                assert(ids[29166] and ids[1270842] and not ids[1259691] and not ids[430] and not ids[12051],
+                    "double chevrons did not preserve other boosts separately")
+            end
+            assert(spec.candidateFilters.isFromPlayerOrPlayerPet==nil, "external Innervate was excluded")
+            self.spec=spec
+            self.button=Control("Button",nil,self)
+            spec.initializeFrame(self.button)
+            for _, child in ipairs(frames) do if child.parent==self.button then child.nativeOwned=true end end
+        end
+        function frame:SetUnit(unit)
+            assert(not combat and type(unit)=="string", "native SetUnit requires a string outside combat")
+            self.unit=unit
+        end
+        function frame:SetEnabled(value) assert(not combat and type(value)=="boolean"); self.enabled=value end
+    end
     if kind == "Button" then
         frame.nativeTextures = {}
         for _, state in ipairs({"Normal", "Pushed", "Highlight", "Disabled"}) do
@@ -132,10 +203,21 @@ local function Flush()
     local count = 0
     while #timers > 0 do count = count + 1; assert(count < 20); table.remove(timers, 1)() end
 end
-local function Fire(event, unit, power)
-    for _, frame in ipairs(frames) do if frame.events[event] then frame.scripts.OnEvent(frame, event, unit, power) end end
+local function Fire(event, unit, power, spellID)
+    for _, frame in ipairs(frames) do if frame.events[event] then frame.scripts.OnEvent(frame, event, unit, power, spellID) end end
 end
-local function Event(event, unit, power) Fire(event, unit, power); Flush() end
+local function Event(event, unit, power, spellID) Fire(event, unit, power, spellID); Flush() end
+local function RegenMarker()
+    -- Simulate native aura selection and clipping without exposing it to addon Lua.
+    local function Active(container)
+        return container and container.unit=="player" and
+            (container.spec.candidateFilters.includeSpellIDs[boostSpell] or container.spec.candidateFilters.includeSpellIDs[secondBoost])
+    end
+    if Active(nativeRecovery) then return ">>>" end
+    if Active(nativeRegen) then return ">>" end
+    local marker=JmoSuiteManaRegenDefault
+    return (marker.first.shown and ">" or "") .. (marker.second.shown and ">" or "") .. (marker.third.shown and ">" or "")
+end
 assert(loadfile(directory .. "/UITheme.lua"))("JmoSuite", Suite)
 assert(loadfile(directory .. "/ActionBarMana.lua"))("JmoSuite", Suite)
 -- Initial setup waits for combat to finish, without modifying any Blizzard UI.
@@ -149,6 +231,73 @@ for _, frame in ipairs(frames) do
     if frame.text == "Done" then done = frame end
 end
 assert(display and display.width == 400 and display.height == 12 and display.parent == UIParent)
+local regenLabel = JmoSuiteManaRegenText
+assert(regenLabel.shown and regenLabel.text == "13")
+assert(RegenMarker()==">", "normal regeneration marker was missing")
+assert(regenLabel.textColor[1]==1 and regenLabel.textColor[2]==1 and regenLabel.textColor[3]==1 and
+    JmoSuiteManaRegenDefault.first.color[1]==0.67 and JmoSuiteManaRegenDefault.first.color[3]==1 and
+    JmoSuiteManaRegenState.points[1][4]==6, "regen styling lost its white number, pale-blue chevrons or spacing")
+assert(nativeRegen.spec.layout.elementWidth==31 and nativeRecovery.spec.layout.elementWidth==31 and JmoSuiteManaRegenState.width==30,
+    "boost marker would not fully clip the normal marker")
+assert(regenLabel.parent == fill and regenLabel.points[1][1] == "LEFT" and
+    regenLabel.points[1][3] == "LEFT" and regenLabel.points[1][4] == 4,
+    "regen value was not anchored inside the left edge")
+local regenBefore = regenQueries
+for i = 1, 20 do Event("UNIT_POWER_FREQUENT", "player", "MANA") end
+assert(regenQueries == regenBefore, "power changes unnecessarily refreshed regeneration stats")
+normalRegen, castingRegen = Secret(20), Secret(5)
+Event("UNIT_AURA", "party1")
+assert(regenQueries == regenBefore, "another unit refreshed player regeneration")
+combat = true; Event("UNIT_AURA", "player")
+assert(regenLabel.text == "20" and
+    issecretvalue(regenLabel.rawFormatArgs[1]), "restricted regeneration was not passed directly to native formatting")
+combat = false; normalRegen, castingRegen = 12.6, 3
+Event("UNIT_STATS", "player")
+assert(regenLabel.text == "13")
+-- Only successful player mana-cost casts restart the five-second estimate.
+spellCosts[1], spellCosts[2], spellCosts[3] = {{type = 0, cost = 20}}, {{type = 0, cost = 0}}, {{type = 1, cost = 10}}
+spellCosts[4], spellCosts[5] = {{type = Secret(0), cost = 20}}, {{type = 0, cost = Secret(20)}}
+for _, id in ipairs({2, 3, 4, 5, 999}) do Event("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", id) end
+Event("UNIT_SPELLCAST_SUCCEEDED", "party1", "cast", 1)
+Event("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", Secret(1))
+assert(#regenTimers == 0 and regenLabel.text == "13", "free/non-mana/unknown casts started the estimate")
+combat = true
+normalRegen, castingRegen = Secret(20), Secret(5)
+Event("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 1)
+local firstRegenTimer = regenTimers[#regenTimers]
+assert(firstRegenTimer.delay == 5 and regenLabel.text == "5" and issecretvalue(regenLabel.rawFormatArgs[1]))
+assert(RegenMarker()=="", "recent casting still showed a regeneration arrow")
+boostSpell=29166
+assert(RegenMarker()==">>", "combat Innervate did not override the recent-cast marker")
+boostSpell=1270842
+assert(RegenMarker()==">>", "Read Leyline's Energized effect did not show boosted regeneration")
+secondBoost=12051
+assert(RegenMarker()==">>>", "Evocation did not take priority over another regeneration boost")
+secondBoost=28763
+assert(RegenMarker()==">>>", "Evocation rank did not show triple chevrons")
+secondBoost=nil
+assert(RegenMarker()==">>", "Evocation ending did not restore the remaining boost's double chevrons")
+boostSpell=1259691
+assert(RegenMarker()=="", "Attuned alone showed boosted regeneration")
+boostSpell=nil
+drinkClock = 103; Event("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 1)
+local restartedRegenTimer = regenTimers[#regenTimers]
+assert(firstRegenTimer.cancelled and restartedRegenTimer ~= firstRegenTimer)
+drinkClock = 105; firstRegenTimer.callback(); Flush()
+assert(regenLabel.text == "5", "stale timeout ended a restarted estimate")
+Event("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2)
+assert(regenTimers[#regenTimers] == restartedRegenTimer, "free cast restarted the estimate")
+drinkClock = 108; restartedRegenTimer.callback(); Flush()
+assert(regenLabel.text == "20", "normal regeneration did not return after five seconds")
+assert(RegenMarker()==">", "normal regeneration arrow did not return after five seconds")
+Event("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 1)
+local disabledTimer = regenTimers[#regenTimers]
+toggle(false)
+assert(disabledTimer.cancelled, "disabled bar retained the estimate timer")
+disabledTimer.callback(); Flush()
+combat = false; drinkClock = 100; normalRegen, castingRegen = 12.6, 3
+toggle(true); Flush()
+assert(regenLabel.text == "13")
 for _, state in ipairs({"Normal", "Pushed", "Highlight", "Disabled"}) do
     assert(done.nativeTextures[state].alpha == 0, "shared button theme left a native state texture visible")
 end
@@ -178,30 +327,63 @@ drinkListener(); Flush()
 assert(drinkProgress.kind == "Cooldown" and drinkProgress.shown and drinkProgress.start == 95 and drinkProgress.duration == 30 and drinkProgress.reverse == false and drinkLabel.text == "25s",
     "drinking progress restarted the aura or ignored localization")
 assert(display.alpha == 1, "drinking indicator disappeared at full mana")
+boostSpell=430; assert(RegenMarker()==">>>", "drinking did not show triple chevrons"); boostSpell=nil
 local firstDrinkTicker = drinkTickers[#drinkTickers]
 drinkClock = 101; firstDrinkTicker.callback()
 assert(drinkLabel.text == "24s" and drinkProgress.cooldownCalls == 1, "radial drinking cooldown restarted on a text tick")
-assert(not JmoSuiteDrinkingFoodIcon.shown, "drinking alone showed a food symbol")
+assert(not JmoSuiteEatingFrame.shown, "drinking alone showed a food circle")
+assert(JmoSuiteDrinkingFrame.pulse.playing and JmoSuiteDrinkingFrame.pulse.animations[1].from==0.84,
+    "drinking did not use a subtle native pulse")
 foodAura = {name = "Localized Food", spellId = 1127, duration = 27, expirationTime = 127}
 drinkListener(); Flush()
-assert(JmoSuiteDrinkingFoodIcon.shown and drinkProgress.cooldownCalls == 1 and drinkLabel.text == "24s",
-    "adding food failed to update the drink icon or restarted its countdown")
+assert(JmoSuiteEatingFrame.shown and JmoSuiteEatingProgress.start==100 and
+    JmoSuiteEatingProgress.duration==27 and JmoSuiteEatingText.text=="26s" and
+    drinkProgress.cooldownCalls == 1 and drinkLabel.text == "24s",
+    "food/drink did not have independent countdowns or drink timer restarted")
+assert(JmoSuiteEatingFrame.points[1][4]==-38 and JmoSuiteDrinkingFrame.points[1][4]==38 and
+    JmoSuiteEatingFrame.pulse.playing and JmoSuiteDrinkingFrame.pulse.plays==1,
+    "two circles overlapped or drinking pulse restarted on an aura update")
+foodAura.duration=Secret(27); drinkListener(); Flush()
+assert(not JmoSuiteEatingFrame.shown and drinkProgress.shown and drinkProgress.cooldownCalls==1,
+    "restricted food timing hid or restarted the independent drink countdown")
 foodAura = nil; drinkListener(); Flush()
-assert(not JmoSuiteDrinkingFoodIcon.shown and drinkProgress.cooldownCalls == 1,
-    "food symbol remained after eating ended or reset the drink timer")
+assert(not JmoSuiteEatingFrame.shown and not JmoSuiteEatingFrame.pulse.playing and
+    JmoSuiteDrinkingFrame.points[1][4]==0 and drinkProgress.cooldownCalls == 1,
+    "food circle remained after eating ended or drinking failed to recenter")
 drinkAura = nil; drinkListener(); Flush()
 assert(not drinkProgress.shown and drinkLabel.text == "" and firstDrinkTicker.cancelled and display.alpha == 0,
     "standing up left drinking progress running")
+assert(not JmoSuiteDrinkingFrame.pulse.playing, "drinking kept pulsing after standing")
+
+foodAura = {name="Localized Food", duration=20, expirationTime=121}
+drinkListener(); Flush()
+assert(JmoSuiteEatingFrame.shown and not drinkProgress.shown and JmoSuiteEatingText.text=="20s" and
+    display.alpha==1 and JmoSuiteEatingFrame.points[1][4]==0, "food alone did not show its own centered countdown")
+drinkAura={name="Localized Drink", duration=10, expirationTime=111}
+drinkListener(); Flush()
+local sharedTicker=drinkTickers[#drinkTickers]
+drinkClock=111; sharedTicker.callback(); Flush()
+assert(not drinkProgress.shown and JmoSuiteEatingFrame.shown and JmoSuiteEatingText.text=="10s" and
+    not sharedTicker.cancelled and JmoSuiteEatingFrame.points[1][4]==0,
+    "drink expiry stopped the longer food countdown or its shared ticker")
+drinkAura=nil; drinkClock=101
+foodAura=nil; drinkListener(); Flush()
+assert(not JmoSuiteEatingFrame.shown and drinkTickers[#drinkTickers].cancelled and display.alpha==0,
+    "food-only countdown left its ticker or resource display active")
 drinkAura = {name = "Localized Refreshment", duration = 30, expirationTime = 131}
 drinkListener(); Flush()
 assert(drinkProgress.shown and drinkProgress.start == 101 and drinkProgress.duration == 30 and drinkLabel.text == "30s", "food/drink refreshment did not start full")
-assert(JmoSuiteDrinkingFoodIcon.shown, "combined food/drink refreshment did not show both symbols")
+assert(JmoSuiteEatingFrame.shown and JmoSuiteEatingText.text=="30s" and
+    JmoSuiteEatingProgress.duration==30 and JmoSuiteEatingFrame.pulse.playing,
+    "combined food/drink refreshment did not show two countdowns")
 toggle(false)
-assert(display.alpha==0 and not drinkProgress.shown and drinkTickers[#drinkTickers].cancelled,
+assert(display.alpha==0 and not drinkProgress.shown and not JmoSuiteEatingFrame.shown and
+    not JmoSuiteEatingFrame.pulse.playing and not JmoSuiteDrinkingFrame.pulse.playing and drinkTickers[#drinkTickers].cancelled,
     "disabling resource bar left the drink indicator or ticker active")
 toggle(true); Flush()
 combat = true; Event("PLAYER_REGEN_DISABLED")
 assert(not drinkProgress.shown and drinkTickers[#drinkTickers].cancelled, "drinking continued ticking in combat")
+assert(not JmoSuiteEatingFrame.shown and not JmoSuiteEatingFrame.pulse.playing, "eating continued pulsing in combat")
 combat = false; drinkClock = 105; Event("PLAYER_REGEN_ENABLED")
 assert(drinkLabel.text == "26s", "combat end restarted drinking")
 drinkAura.duration = Secret(30); drinkListener(); Flush()
@@ -284,6 +466,12 @@ assert(JmoSuiteCharDB.manaBarLayout ~= legacyLayout, "character shared the legac
 local rageFill
 for _, widget in ipairs(frames) do if widget.kind == "StatusBar" and widget.name ~= "JmoSuiteDrinkingProgress" then rageFill = widget end end
 assert(JmoSuiteManaBar.alpha == 1 and rageFill.color[1] > rageFill.color[3], "rage was unavailable on a non-mana class")
+assert(not JmoSuiteManaRegenText.shown, "warrior rage showed mana regeneration")
+foodAura={name="Localized Food",duration=20,expirationTime=151}
+drinkListener(); Flush()
+assert(JmoSuiteEatingFrame.shown and not JmoSuiteDrinkingFrame.shown and JmoSuiteEatingText.text=="20s",
+    "warrior food-only countdown was not available")
+foodAura=nil; drinkListener(); Flush()
 restoredSuite.OpenManaBarEditor()
 JmoSuiteManaBar.scripts.OnDragStart()
 JmoSuiteManaBar:ClearAllPoints(); JmoSuiteManaBar:SetPoint("CENTER", UIParent, "CENTER", -300, 25)
@@ -302,10 +490,17 @@ toggle(false)
 JmoSuiteCharDB = priestSettings
 frames, timers, callbacks = {}, {}, {}
 playerClass, JmoSuiteManaBar = "PRIEST", nil
+failNative=true
 local returningSuite = setmetatable({}, {__index = Suite})
 assert(loadfile(directory .. "/ActionBarMana.lua"))("JmoSuite", returningSuite)
 toggle(true); Flush()
 assert(JmoSuiteManaBar.width == 530 and JmoSuiteManaBar.height == 18 and
     JmoSuiteManaBar.points[1][4] == 210 and JmoSuiteManaBar.points[1][5] == -340,
     "returning character lost its own layout")
+assert(RegenMarker()==">", "native display failure removed the normal marker")
+drinkAura={name="Localized Drink",duration=20,expirationTime=151}
+drinkListener(); Flush()
+assert(RegenMarker()==">>>", "drinking fallback did not show triple chevrons")
+drinkAura=nil; drinkListener(); Flush()
+assert(RegenMarker()==">", "drinking fallback retained the boosted marker after stopping")
 print("PASS: character-specific resource layout, legacy migration, character isolation, warrior rage/non-warrior mana, secret-safe combat values and batched power events.")

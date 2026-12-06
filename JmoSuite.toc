@@ -2,7 +2,7 @@
 ## Title: Jmo Suite
 ## Notes: Dark UI, resource bars, buff reminders, and nameplate DR tracking for WoW Forever.
 ## Author: Jmo
-## Version: 2.20.0
+## Version: 2.21.0
 ## SavedVariables: JmoSuiteDB
 ## SavedVariablesPerCharacter: JmoSuiteCharDB
 ## OptionalDeps: BetterBlizzPlates, DFFriendlyNameplates
@@ -29,6 +29,7 @@ PartyClassIcons.lua
 FriendlyPlateWidth.lua
 UIOpacity.lua
 ActionBarMana.lua
+ActionRange.lua
 IndicatorSpellAliases.lua
 NativeBuffColumn.lua
 BattleShoutAlert.lua

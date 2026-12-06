@@ -46,8 +46,7 @@ function Suite.CreateNativeBuffColumn(parent, spellIDs, size, shade)
                     overlay:EnableMouse(false)
                     local border = overlay:CreateTexture(nil, "OVERLAY")
                     border:SetAllPoints()
-                    border:SetTexture("Interface\\Buttons\\UI-Quickslot2")
-                    border:SetTexCoord(0.1875, 0.8125, 0.1875, 0.8125)
+                    border:SetTexture("Interface\\AddOns\\JmoSuite\\IconBorder.tga")
                     border:SetDesaturated(shade < 1)
                     border:SetVertexColor(shade, shade, shade, 1)
                     local timer = overlay:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
@@ -62,11 +61,12 @@ function Suite.CreateNativeBuffColumn(parent, spellIDs, size, shade)
             })
         end
         container:SetUnit("player")
+        container:SetEnabled(true)
     end)
     if not built then
         if container then
             pcall(container.Hide, container)
-            if container.SetUnit then pcall(container.SetUnit, container, nil) end
+            if container.SetEnabled then pcall(container.SetEnabled, container, false) end
         end
         return nil, "native aura setup failed: " .. tostring(err)
     end

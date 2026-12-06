@@ -12,7 +12,7 @@ local areas = {
     { "windows", "Windows and menus" },
     { "units", "Unit-frame, resource and cast-bar borders" },
     { "actions", "Action bars and button borders" },
-    { "auras", "Buff and debuff borders" },
+    { "auras", "Buff borders" },
     { "bags", "Bag windows" },
     { "tooltips", "Tooltip borders" },
     { "xp", "XP and reputation bar borders" },
@@ -284,10 +284,12 @@ local function ShouldScan(area)
 end
 
 local Scan
-local function ScanRegions(area, fill, ...)
+local function ScanRegions(area, fill, debuffBorder, ...)
     for index = 1, select("#", ...) do
         local region = select(index, ...)
-        if records[region] then
+        if region == debuffBorder then
+            -- Native debuff colors convey dispel type and must stay readable.
+        elseif records[region] then
             Paint(region, records[region])
         elseif Accessible(region) and (area == "windows" or area == "bags") and region:IsObjectType("FontString") then
             TrackText(region, area)
@@ -301,6 +303,8 @@ local function ScanChildren(area, depth, buttonBorders, ...)
 end
 Scan = function(frame, area, depth, buttonBorders)
     if not Accessible(frame) or depth > 7 or not frame.GetRegions then return end
+    -- Leave the player's debuff artwork and type indicators entirely native.
+    if frame == DebuffFrame then return end
     -- Jmo controls already have deliberate accent, muted and disabled states.
     -- Native-window contrast correction must not turn their labels all white.
     if frame.jmoOwned then return end
@@ -309,7 +313,6 @@ Scan = function(frame, area, depth, buttonBorders)
     local fill = frame.GetStatusBarTexture and frame:GetStatusBarTexture()
     if area == "auras" then
         -- Only native button artwork: never inspect aura IDs, timing or stacks.
-        Track(frame.DebuffBorder, area)
         Track(frame.TempEnchantBorder, area)
         if Suite.CanChangeRegion(frame) and frame:IsObjectType("Button") and
             Accessible(frame.Icon) and frame.Icon:IsObjectType("Texture") and not auraRims[frame] then
@@ -336,11 +339,11 @@ Scan = function(frame, area, depth, buttonBorders)
     end
     for _, key in ipairs(decorationKeys) do
         local texture = frame[key]
-        if texture ~= fill and Accessible(texture) and texture.GetObjectType and texture:GetObjectType() == "Texture" then
+        if texture ~= fill and texture ~= frame.DebuffBorder and Accessible(texture) and texture.GetObjectType and texture:GetObjectType() == "Texture" then
             Track(texture, area)
         end
     end
-    ScanRegions(area, fill, frame:GetRegions())
+    ScanRegions(area, fill, frame.DebuffBorder, frame:GetRegions())
     ScanChildren(area, depth, buttonBorders, frame:GetChildren())
 end
 
@@ -470,7 +473,7 @@ Refresh = function()
 end
 
 Suite.RegisterFeature("darkTheme", "Dark UI theme",
-    "Apply the dark theme to all supported windows, action bars, buff/debuff borders, unit frames, bags, tooltips and chat. Changes during combat apply afterward.",
+    "Apply the dark theme to all supported windows, action bars, buff borders, unit frames, bags, tooltips and chat. Debuff indicators retain their native colors. Changes during combat apply afterward.",
     function(value)
         enabled = value
         events:UnregisterAllEvents()

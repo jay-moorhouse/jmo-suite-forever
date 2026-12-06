@@ -102,7 +102,7 @@ local function Build()
     end)
     if not built then
         if mask then pcall(mask.Hide,mask) end
-        if native then pcall(native.Hide,native); if native.SetUnit then pcall(native.SetUnit,native,nil) end end
+        if native then pcall(native.Hide,native); if native.SetEnabled then pcall(native.SetEnabled,native,false) end end
         host:Hide()
         if not warned then print("Jmo Suite: Battle Shout indicator could not initialize: "..tostring(err)); warned=true end
         return false
@@ -125,8 +125,9 @@ Refresh = function()
         if enabled and eligible then
             if not Build() then return end
             container:SetUnit("player")
+            container:SetEnabled(true)
             bound=true
-        elseif container then EndEditing(false); container:SetUnit(nil); bound=false end
+        elseif container then EndEditing(false); container:SetEnabled(false); bound=false end
     end
     if not host then return end
     local dead=UnitIsDeadOrGhost("player")
@@ -139,7 +140,7 @@ function Suite.OpenBattleShoutEditor()
     Discover()
     if not eligible then print("Jmo Suite: Battle Shout warning requires a warrior who knows Battle Shout."); return end
     if not Build() then print("Jmo Suite: Blizzard's native aura display is unavailable."); return end
-    container:SetUnit("player"); bound=true
+    container:SetUnit("player"); container:SetEnabled(true); bound=true
     editing=true; preview:Show(); done:Show(); host:EnableMouse(true); host:Show()
 end
 events:SetScript("OnEvent",function(_,event)

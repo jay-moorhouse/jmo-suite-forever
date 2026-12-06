@@ -1,6 +1,16 @@
 -- Generated from release/notes.json by release/Build-Release.ps1.
 local _, Suite = ...
 Suite.ReleaseNotes = {
+    {version = "2.21.0", changes = {
+        "Added out-of-range spell coloring: action-bar icons turn red when your enemy target is out of range, and return to their normal mana/usability colors in range.",
+        "The mana bar now shows rounded estimated mana regeneration per second. Pale-blue chevrons show normal regeneration (one), recognized boosts such as Innervate or Read Leyline (two), and drinking or Evocation (three). Recent mana-cost casts show no chevron unless boosted.",
+        "Food and drink now have separate gently pulsing countdown circles: gold for food and blue for drink. Each follows its own aura timer; food-only progress also works on warrior rage bars.",
+        "Standalone Jmo windows and the campfire countdown are draggable outside combat, with positions saved per character. The reminder window can be dragged directly by its header.",
+        "Fixed food and other reminders failing to open the reminder window on their own. Passive reminders no longer consume Escape before the game menu.",
+        "Debuffs retain their original borders and colored type indicators while dark mode is enabled.",
+        "Fixed native active-buff indicator rebuilds when adding spells or changing appearance, and aligned live/preview icon borders with the full icon edges.",
+        "Improved handling of restricted aura data outside combat so reminders do not use unavailable or stale buff snapshots.",
+    }},
     {version = "2.20.0", changes = {
         "Reminders now share a compact scrolling window with one Snooze all 5m button. Move it through /jmo > Reminders; its position saves per character.",
         "Reminder actions can eat the suggested food, cast a missing self buff, apply a weapon stone, or enable gathering tracking. Either herbs or minerals satisfies the tracking reminder.",

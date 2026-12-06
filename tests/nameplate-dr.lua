@@ -26,6 +26,10 @@ local function Object(kind, name, parent)
     function frame:ClearAllPoints() self.points = {} end
     function frame:SetFrameStrata() assert(not self.foreign) end
     function frame:EnableMouse() assert(not self.foreign) end
+    function frame:SetMovable() assert(not self.foreign) end
+    function frame:SetClampedToScreen() assert(not self.foreign) end
+    function frame:RegisterForDrag() assert(not self.foreign) end
+    function frame:HookScript(event, callback) self.scripts[event] = callback end
     function frame:SetBackdrop(value) self.backdrop = value end
     function frame:SetBackdropColor(...) self.background = {...} end
     function frame:SetBackdropBorderColor(...) self.border = {...} end

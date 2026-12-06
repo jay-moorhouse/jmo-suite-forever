@@ -28,6 +28,7 @@ local function Control(kind, name, parent, template)
     if parent then parent.children[#parent.children + 1] = frame end
     if name then _G[name] = frame end
     function frame:SetScript(event, fn) Access(self); assert(event ~= "OnUpdate", "introduced aura polling"); self.scripts[event] = fn end
+    function frame:HookScript(event, fn) Access(self); self.scripts[event] = fn end
     function frame:RegisterEvent(event) self.events[event] = true end
     function frame:RegisterUnitEvent() error("addon subscribed to aura updates instead of using the engine") end
     function frame:UnregisterAllEvents() self.events = {} end
@@ -84,7 +85,8 @@ local function Control(kind, name, parent, template)
                 group.buttons[index] = button
             end
         end
-        function frame:SetUnit(unit) assert(not combat); self.unit = unit; RenderEngine() end
+        function frame:SetUnit(unit) assert(not combat and type(unit)=="string", "native SetUnit requires a string"); self.unit = unit; RenderEngine() end
+        function frame:SetEnabled(value) assert(not combat and type(value)=="boolean"); self.enabled=value; RenderEngine() end
     end
     return frame
 end
@@ -96,6 +98,8 @@ local spells = {
     [774] = {name = "Rejuvenation", iconID = 136081, spellID = 774},
     [1058] = {name = "Rejuvenation", iconID = 136081, spellID = 1058},
     [9999999] = {name = "Unique test buff", iconID = 134400, spellID = 9999999},
+    [11958] = {name = "Cold Snap", iconID = 135865, spellID = 11958},
+    [6143] = {name = "Frost Ward", iconID = 135850, spellID = 6143},
 }
 C_Spell = {GetSpellInfo = function(id)
     if spells[id] then return spells[id] end
@@ -120,7 +124,7 @@ RenderEngine = function()
         local placed = 0
         for _, group in ipairs(container.groups) do
             local match
-            if container.unit == "player" and container.shown then
+            if container.unit == "player" and container.enabled~=false and container.shown then
                 for _, aura in ipairs(liveAuras) do
                     if aura.helpful and group.options.candidateFilters.includeSpellIDs[aura.id] and aura.expires > now then match = aura; break end
                 end
@@ -169,7 +173,7 @@ end
 local function Column(side)
     local host = (side == "left" and JmoSuiteIndicatorsLeft or JmoSuiteIndicatorsRight).live
     for index = #containers, 1, -1 do
-        if containers[index].parent == host and containers[index].shown and containers[index].unit then return containers[index] end
+        if containers[index].parent == host and containers[index].shown and containers[index].enabled~=false and containers[index].unit then return containers[index] end
     end
 end
 local function Active(side)
@@ -231,16 +235,23 @@ Drop("left", {"spell", 4, 0})
 assert(JmoSuiteCharDB.activeIndicators.left[2] == 9999999 and #JmoSuiteCharDB.activeIndicators.right == 1)
 local previous = Column("left")
 Click("+")
-assert(Column("left") ~= previous and previous.unit == nil and not previous.shown, "resizing touched native buttons instead of rebuilding")
+assert(Column("left") ~= previous and previous.unit == "player" and previous.enabled == false and not previous.shown, "resizing did not retire the native display safely")
 JmoSuiteDB.darkTheme = false
 previous = Column("right"); Suite.RefreshIndicatorTheme(); Flush()
-assert(Column("right") ~= previous and previous.unit == nil, "theme change reused immutable native styling")
+assert(Column("right") ~= previous and previous.enabled == false, "theme change reused immutable native styling")
 combat = true; toggle(false); Flush()
 assert(not JmoSuiteIndicatorsLeft.shown and not JmoSuiteIndicatorsRight.shown)
 combat = false; Event("PLAYER_REGEN_ENABLED"); assert(not Column("left") and not Column("right"))
 local saved = JmoSuiteCharDB
 JmoSuiteCharDB = {}; toggle(true); Flush()
 assert(not Column("left"), "another character inherited the spell list")
+Suite.OpenActiveIndicators()
+Drop("left", {"spell", 4, 0, 11958})
+local coldSnapColumn=Column("left")
+Drop("left", {"spell", 4, 0, 6143})
+assert(Column("left")~=coldSnapColumn and coldSnapColumn.enabled==false and coldSnapColumn.unit=="player" and
+    Column("left").groups[2].options.candidateFilters.includeSpellIDs[6143],
+    "adding Frost Ward after Cold Snap failed to rebuild without clearing the unit")
 JmoSuiteCharDB = saved; toggle(true); Flush()
 assert(Column("left") and JmoSuiteCharDB.activeIndicators.leftPosition.x == -300)
 failLoad = true

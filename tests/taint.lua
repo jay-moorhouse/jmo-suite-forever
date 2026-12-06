@@ -75,6 +75,11 @@ local function Object(kind, parent, foreign)
     function object:RegisterForClicks(...) Writable(self); self.clicks = {...} end
     function object:SetFrameStrata() Writable(self) end
     function object:SetClampedToScreen() Writable(self) end
+    function object:SetMovable() Writable(self) end
+    function object:RegisterForDrag() Writable(self) end
+    function object:StartMoving() Writable(self); self.moving = true end
+    function object:StopMovingOrSizing() Writable(self); self.moving = false end
+    function object:GetPoint() return table.unpack(self.point) end
     function object:EnableMouse(value) Writable(self); self.mouse = value end
     function object:SetJustifyH() end
     function object:SetScrollChild() end
@@ -270,6 +275,15 @@ local debuffIconButton = Object("Button", DebuffFrame, true)
 debuffIconButton.Icon = debuffIconButton:CreateTexture()
 debuffIconButton.DebuffBorder = debuffIconButton:CreateTexture()
 debuffIconButton.DebuffBorder.color = {0.8, 0.1, 0.1, 1}
+debuffIconButton.DebuffBorder.atlas = "debuff-type-border"
+local debuffIndicator = debuffIconButton:CreateTexture()
+debuffIndicator.atlas = "debuff-type-indicator-border"
+debuffIndicator.color = {0.2, 0.6, 1, 1}
+local targetDebuff = Object("Button", TargetFrame, true)
+targetDebuff.DebuffBorder = targetDebuff:CreateTexture()
+targetDebuff.DebuffBorder.atlas = "debuff-type-border"
+targetDebuff.DebuffBorder.color = {0.1, 0.7, 0.2, 1}
+targetDebuff.Border = targetDebuff.DebuffBorder
 local function AuraRim(frame)
     for _, region in ipairs(frame.regions) do
         if region.texture == "Interface\\Buttons\\UI-Quickslot2" then return region end
@@ -282,9 +296,18 @@ features.darkTheme(true); Flush()
 Check(JmoSuiteDB.darkThemeAreas == nil and JmoSuiteDB.darkThemeDarkness == nil,
     "obsolete customization was retained instead of applying the unified theme")
 Check(AuraRim(buffIconButton) and AuraRim(buffIconButton).color[1] == 0.25 and
-    AuraRim(debuffIconButton).color[1] == 0.25, "aura rims did not match action-bar darkness")
+    not AuraRim(debuffIconButton), "buff rim was not themed or debuff received a dark rim")
 Check(buffIconButton.Icon.color[1] == 1 and not debuffIconButton.Icon.desaturated and
-    debuffIconButton.DebuffBorder.color[1] == 0.25, "aura theme changed spell artwork or missed the native border")
+    debuffIconButton.DebuffBorder.color[1] == 0.8 and not debuffIconButton.DebuffBorder.desaturated,
+    "aura theme changed spell artwork or debuff-type colors")
+Check(debuffIndicator.color[2] == 0.6 and not debuffIndicator.desaturated and
+    targetDebuff.DebuffBorder.color[2] == 0.7 and not targetDebuff.DebuffBorder.desaturated,
+    "debuff indicators were darkened by generic artwork scanning")
+debuffIconButton.DebuffBorder:SetVertexColor(0.2, 0.6, 1, 1)
+Event("UNIT_AURA", "player")
+Check(debuffIconButton.DebuffBorder.color[3] == 1 and not debuffIconButton.DebuffBorder.desaturated,
+    "native debuff-type update lost its color")
+debuffIconButton.DebuffBorder:SetVertexColor(0.8, 0.1, 0.1, 1)
 Check(microSymbol.color[1] == 1 and not microSymbol.desaturated,
     "micro-menu button symbols were darkened as action-button borders")
 Check(MicroMenu.Background.color[1] == 0.25, "micro-menu background lost dark styling")
@@ -921,6 +944,39 @@ local campProgress, campBar = Progress("Camp Benefits in 41s")
 Check(campProgress and campProgress.shown and not campNotice.shown, "camp countdown ignored the localized aura or overlapped reminder")
 Check(campProgress.parent == UIParent and campProgress.point[1] == "TOP" and
     campProgress.point[2] == UIParent, "active camp progress was placed inside the reminder window")
+campProgress.scripts.OnDragStart(campProgress)
+Check(campProgress.moving, "camp progress could not be dragged")
+campProgress:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 123, -234)
+campProgress.scripts.OnDragStop(campProgress)
+Check(not campProgress.moving and JmoSuiteCharDB.windowPositions["buffProgress:campReminder"].x == 123,
+    "camp progress position was not saved")
+local restoredProgress = CreateFrame("Frame", nil, UIParent)
+Suite.MakeWindowDraggable(restoredProgress, "buffProgress:campReminder")
+Check(restoredProgress.point[1] == "TOPLEFT" and restoredProgress.point[4] == 123 and
+    restoredProgress.point[5] == -234, "recreated window lost its saved position")
+local characterWindows = JmoSuiteCharDB
+JmoSuiteCharDB = {}
+local anotherCharacter = CreateFrame("Frame", nil, UIParent)
+anotherCharacter:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+Suite.MakeWindowDraggable(anotherCharacter, "buffProgress:campReminder")
+Check(anotherCharacter.point[1] == "CENTER", "another character inherited a window position")
+JmoSuiteCharDB = characterWindows
+combat = true
+restoredProgress.scripts.OnDragStart(restoredProgress)
+Check(not restoredProgress.moving, "window started dragging in combat")
+combat = false
+restoredProgress.scripts.OnDragStart(restoredProgress)
+combat = true
+local beforeDragWrites = writes
+restoredProgress.scripts.OnHide(restoredProgress)
+Check(writes == beforeDragWrites, "hiding a dragging window caused combat writes")
+combat = false; Event("PLAYER_REGEN_ENABLED")
+Check(not restoredProgress.moving and not restoredProgress.jmoWindowDragging,
+    "combat-interrupted drag did not stop")
+restoredProgress.scripts.OnDragStart(restoredProgress)
+restoredProgress.scripts.OnHide(restoredProgress)
+Check(not restoredProgress.moving, "closing a window left it dragging")
+Check(not restoredProgress.scripts.OnUpdate, "window dragging added polling")
 auras = {}; Event("UNIT_AURA", "player")
 Check(not campProgress.shown, "interrupted camp countdown remained visible")
 auras = {{name = "Welcoming Campfire", spellId = 1229739, duration = 60, expirationTime = 1069}}; Event("UNIT_AURA", "player")

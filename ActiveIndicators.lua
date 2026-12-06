@@ -61,8 +61,7 @@ local function MakeIcon(side, id)
     overlay:SetFrameLevel(icon:GetFrameLevel() + 1)
     overlay:EnableMouse(false)
     icon.border = overlay:CreateTexture(nil, "OVERLAY")
-    icon.border:SetTexture("Interface\\Buttons\\UI-Quickslot2")
-    icon.border:SetTexCoord(0.1875, 0.8125, 0.1875, 0.8125)
+    icon.border:SetTexture("Interface\\AddOns\\JmoSuite\\IconBorder.tga")
     icon.border:SetAllPoints()
     icon:Hide()
     icons[side][id] = icon
@@ -110,11 +109,11 @@ local function SyncNative(side, ids, size)
     local column, current = columns[side], native[side]
     local signature = size .. ":" .. Shade() .. ":" .. table.concat(ids, ",")
     if current and current.signature == signature then
-        current.frame:SetUnit(enabled and "player" or nil)
+        current.frame:SetEnabled(enabled)
         return
     end
     if current then
-        current.frame:SetUnit(nil)
+        current.frame:SetEnabled(false)
         current.frame:Hide()
         native[side] = nil
     end

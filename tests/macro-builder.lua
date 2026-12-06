@@ -128,12 +128,13 @@ local function Control(kind, name, parent)
     controls[#controls + 1] = control
     for _, method in ipairs({"SetSize", "SetPoint", "SetWidth", "SetJustifyH", "SetFrameStrata",
         "SetBackdrop", "SetBackdropColor", "SetBackdropBorderColor", "SetAutoFocus", "SetMaxLetters", "ClearFocus",
-        "SetAllPoints", "SetHeight", "SetColorTexture"}) do
+        "SetAllPoints", "SetHeight", "SetColorTexture", "SetMovable", "SetClampedToScreen", "EnableMouse", "RegisterForDrag", "RegisterEvent"}) do
         control[method] = function() end
     end
     function control:SetText(text) self.text = text end
     function control:GetText() return self.text end
     function control:SetScript(event, handler) self.scripts[event] = handler end
+    function control:HookScript(event, handler) self.scripts[event] = handler end
     function control:CreateFontString() return Control("FontString") end
     function control:CreateTexture() return Control("Texture") end
     function control:Show() self.shown = true end

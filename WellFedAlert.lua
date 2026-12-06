@@ -15,6 +15,7 @@ local function Show(texture)
         toast:SetFrameStrata("HIGH"); toast:EnableMouse(false)
         toast:SetIgnoreParentAlpha(true)
         Suite.StylePanel(toast)
+        Suite.MakeWindowDraggable(toast, "JmoSuiteWellFedAlert")
         icon=toast:CreateTexture(nil,"ARTWORK")
         icon:SetSize(30,30); icon:SetPoint("LEFT",10,0); Suite.StyleIcon(icon,toast)
         local label=toast:CreateFontString(nil,"OVERLAY","GameFontNormal")
@@ -25,6 +26,7 @@ local function Show(texture)
     local age=0
     toast:SetAlpha(1); toast:Show()
     toast:SetScript("OnUpdate",function(self,elapsed)
+        if self.jmoWindowDragging then return end
         age=age+elapsed
         if age>=2.8 then Hide()
         elseif age>2 then self:SetAlpha(1-(age-2)/.8) end

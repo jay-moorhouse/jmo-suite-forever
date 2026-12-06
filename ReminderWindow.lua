@@ -5,6 +5,7 @@ local cards=setmetatable({}, {__mode="k"})
 local events=CreateFrame("Frame")
 local window,scroll,content,slider,header,title,empty,done
 local busy,preview=false,false
+local moving=false
 local offset,range=0,0
 local Layout
 local points={TOP=true,BOTTOM=true,LEFT=true,RIGHT=true,CENTER=true,TOPLEFT=true,TOPRIGHT=true,BOTTOMLEFT=true,BOTTOMRIGHT=true}
@@ -24,25 +25,27 @@ local function SetScroll(value)
     slider:SetValue(offset)
     scroll:SetVerticalScroll(offset)
 end
+local function StopMoving()
+    if not moving or InCombatLockdown() then return end
+    window:StopMovingOrSizing(); moving=false
+    local point,_,relativePoint,x,y=window:GetPoint()
+    JmoSuiteCharDB=JmoSuiteCharDB or {}
+    JmoSuiteCharDB.reminderWindowPosition={point=point,relativePoint=relativePoint,x=x,y=y}
+    Position()
+end
 local function Build()
     if window or InCombatLockdown() then return end
     window=CreateFrame("Frame","JmoSuiteReminderWindow",UIParent,"BackdropTemplate,SecureHandlerStateTemplate")
     window:SetFrameStrata("HIGH"); window:SetIgnoreParentAlpha(true)
     window:SetMovable(true); window:SetClampedToScreen(true); window:EnableMouse(true)
     Suite.StylePanel(window); Suite.PrepareReminderActions(window)
-    Suite.PrepareWindow(window,"JmoSuiteReminderWindow")
+    -- Passive reminders must not enter UISpecialFrames: Escape should reach
+    -- the game menu without dismissing or snoozing this window first.
     header=CreateFrame("Frame",nil,window)
     header:SetPoint("TOPLEFT",0,0); header:SetPoint("TOPRIGHT",-64,0); header:SetHeight(30)
     header:EnableMouse(true); header:RegisterForDrag("LeftButton")
-    header:SetScript("OnDragStart",function() if preview and not InCombatLockdown() then window:StartMoving() end end)
-    header:SetScript("OnDragStop",function()
-        if InCombatLockdown() or not preview then return end
-        window:StopMovingOrSizing()
-        local point,_,relativePoint,x,y=window:GetPoint()
-        JmoSuiteCharDB=JmoSuiteCharDB or {}
-        JmoSuiteCharDB.reminderWindowPosition={point=point,relativePoint=relativePoint,x=x,y=y}
-        Position()
-    end)
+    header:SetScript("OnDragStart",function() if not InCombatLockdown() then moving=true; window:StartMoving() end end)
+    header:SetScript("OnDragStop",StopMoving)
     title=header:CreateFontString(nil,"OVERLAY","GameFontNormal")
     title:SetPoint("LEFT",10,0); Suite.AccentText(title)
     done=Suite.CreateButton(nil,window)
@@ -76,7 +79,7 @@ local function Build()
     end)
     empty=content:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
     empty:SetPoint("TOPLEFT",8,-12); empty:SetText("No reminders right now.")
-    window:SetScript("OnHide",function() if not InCombatLockdown() then preview=false end end)
+    window:SetScript("OnHide",function() if not InCombatLockdown() then StopMoving(); preview=false end end)
     Position(); window:Hide()
 end
 Layout=function()
@@ -110,7 +113,7 @@ Layout=function()
     if range>0 then slider:Show() else slider:Hide() end
     SetScroll(offset)
     title:SetText(preview and "Drag to move reminders" or "Reminders"..(#visible>0 and " ("..#visible..")" or ""))
-    header:EnableMouse(preview)
+    header:EnableMouse(true)
     if preview then done:Show() else done:Hide() end
     if #visible==0 then empty:Show() else empty:Hide() end
     local y=0
@@ -128,6 +131,10 @@ function Suite.AttachReminder(frame,slot)
     frame:SetParent(content); frame:SetFrameStrata("HIGH"); frame:SetClampedToScreen(false)
     frame:SetFrameLevel(content:GetFrameLevel()+1)
     frame:HookScript("OnShow",Layout); frame:HookScript("OnHide",Layout); frame:HookScript("OnSizeChanged",Layout)
+    -- OnShow only fires when a card becomes visible. A shown card under a
+    -- hidden window cannot fire it, so also refresh after explicit requests.
+    hooksecurefunc(frame,"Show",Layout)
+    hooksecurefunc(frame,"Hide",Layout)
     Layout()
 end
 function Suite.OpenReminderWindow()
@@ -137,6 +144,7 @@ function Suite.OpenReminderWindow()
 end
 events:SetScript("OnEvent",function(_,event)
     if InCombatLockdown() then return end
+    StopMoving()
     if event=="DISPLAY_SIZE_CHANGED" or event=="UI_SCALE_CHANGED" or event=="PLAYER_REGEN_ENABLED" then Position() end
     Layout()
 end)

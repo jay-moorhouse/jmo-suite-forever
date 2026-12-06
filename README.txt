@@ -13,11 +13,17 @@ No other addons are required. Optional nameplate addons are supported when insta
 
 FEATURES
 - One Dark UI theme switch for all supported artwork, with readable window text.
-- Buff/debuff icon borders match action-bar darkness. Spell artwork stays coloured.
+- Buff icon borders match action-bar darkness; debuffs retain native borders and type colours.
 - Bright red COMBAT badge attached below the player portrait.
-- Movable mana/rage bars with character-specific layout and a 64px circular drinking icon above the bar.
-- Appearance > Show resource bar hides/enables both the resource bar and drink icon.
-- The drinking indicator shows both drink and food symbols when eating at the same time.
+- Movable mana/rage bars with character-specific layout and separate 64px food/drink countdown circles.
+- Appearance > Show resource bar controls the resource bar and both gently pulsing circles.
+- Food has a gold ring; drink has a blue ring. Each follows its own aura timer.
+- The mana bar shows rounded estimated mana/second using the five-second rule.
+  Pale-blue chevrons mean normal regen (one), recognized boosts (two), or drinking/Evocation (three).
+  A recent mana-cost cast removes the normal chevron for five seconds; boosts take priority.
+- Combat > Out-of-range spell coloring turns spell icons red when an enemy target is out of range.
+  In-range icons retain their normal mana/usability colours. No range polling is added.
+- Standalone windows and campfire progress are draggable outside combat; positions save per character.
 - Charcoal surfaces with warm gold headings, primary actions and selected controls.
 - Loot rolls start centered one-third up the screen. Drag the Loot rolls handle
   in Edit Mode, or Appearance > Loot roll position > Move / preview. Changes save
@@ -34,7 +40,7 @@ FEATURES
 - Standalone campfire progress display with confirmation when the buff arrives;
   active resting progress stays outside the reminder window.
 - A small gold Well Fed gained alert appears on a newly observed buff and fades
-  after a few seconds. Toggle it under Reminders; no eating timer is estimated.
+  after a few seconds. Toggle it under Reminders; it never guesses when Well Fed will arrive.
 - Class buff, food, camp, tracking, weapon stone, and mage reagent reminders.
 - Food reminders have an Eat button for the suggested item; gathering tracking
   reminders appear only when neither herb nor mineral tracking is active, with
@@ -46,9 +52,9 @@ FEATURES
 - Armor reminders remember your last observed learned armor choice per character;
   hover Cast next buff to see the exact spell. Reminders share one compact window:
   scroll with the mouse wheel or scrollbar. One Snooze all 5m button stays below
-  the list. To move it, use /jmo > Reminders > Move reminder window, drag its header,
-  then click Done. Position saves per character; normal reminders stay locked.
-  The window hides when empty and in combat.
+  the list. Drag its header to move it; /jmo > Reminders > Move reminder window
+  also opens a positioning preview. Position saves per character.
+  The window hides when empty and in combat, and does not intercept Escape.
 - Thin-bordered diminishing returns icons below enemy nameplates.
 - Friendly nameplate width, party class icons, target arrows, and black nameplate borders.
 - Combat > Nameplate modifications is the master switch for all Jmo plate changes,

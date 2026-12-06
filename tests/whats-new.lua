@@ -11,6 +11,7 @@ local function Object(kind, name, parent)
     frames[#frames + 1] = object
     if name then _G[name] = object end
     function object:SetScript(event, callback) self.scripts[event] = callback end
+    function object:HookScript(event, callback) self.scripts[event] = callback end
     function object:RegisterEvent(event) self.events[event] = true end
     function object:SetText(text) self.text = text end
     function object:GetStringHeight() return #(self.text or "") / 4 + 14 end

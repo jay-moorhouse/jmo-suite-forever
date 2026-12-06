@@ -22,7 +22,7 @@ AnchorUtil={FlowLayoutAxis={Horizontal=0},FlowDirection={Right=0,Down=1}}
 C_AddOns={LoadAddOn=function(name) assert(not combat and name=="Blizzard_AuraContainer"); return not failLoad end}
 local function EngineLayout()
     if not native or not native.spec then return end
-    native.engineWidth=(native.unit and present and native.spec.candidateFilters.includeSpellIDs[present]) and native.spec.layout.elementWidth or 1
+    native.engineWidth=(native.enabled~=false and native.unit and present and native.spec.candidateFilters.includeSpellIDs[present]) and native.spec.layout.elementWidth or 1
 end
 local function Guard(f)
     assert(not f.frozen,"addon touched native-owned/restricted display after initialization")
@@ -69,7 +69,8 @@ local function Widget(kind,name,parent,template)
             local button=Widget("Button",nil,self)
             spec.initializeFrame(button); button.frozen=true
         end
-        function f:SetUnit(unit) assert(not combat); binds=binds+1; self.unit=unit; EngineLayout() end
+        function f:SetUnit(unit) assert(not combat and type(unit)=="string"); binds=binds+1; self.unit=unit; EngineLayout() end
+        function f:SetEnabled(value) assert(not combat and type(value)=="boolean"); self.enabled=value; EngineLayout() end
     end
     if name=="JmoSuiteBattleShoutAlert" then root=f end
     return f
@@ -102,12 +103,12 @@ present=nil; EngineLayout(); assert(Rendered(),"buff removal required addon aura
 dead=true; Event("PLAYER_DEAD"); assert(not Rendered())
 dead=false; Event("PLAYER_ALIVE"); assert(Rendered())
 local oldBinds=binds; toggle(false); assert(not Rendered() and binds==oldBinds,"disable rebound native data in combat")
-combat=false; Event("PLAYER_REGEN_ENABLED"); assert(native.unit==nil)
+combat=false; Event("PLAYER_REGEN_ENABLED"); assert(native.unit=="player" and native.enabled==false)
 toggle(true); Suite.OpenBattleShoutEditor(); assert(root.shown)
 root:ClearAllPoints(); root:SetPoint("CENTER",UIParent,"CENTER",120,-50)
 root.scripts.OnDragStop()
 assert(JmoSuiteCharDB.battleShoutPosition.x==120 and not root.shown,"preview move failed to save/finish")
-class="MAGE"; Event("SPELLS_CHANGED"); assert(not root.shown and native.unit==nil)
+class="MAGE"; Event("SPELLS_CHANGED"); assert(not root.shown and native.enabled==false)
 class="WARRIOR"; learned=false; Event("SPELLS_CHANGED"); combat=true; Event("PLAYER_REGEN_DISABLED")
 assert(not Rendered(),"untrained warrior received the warning")
 combat=false; learned=true; Event("PLAYER_REGEN_ENABLED")

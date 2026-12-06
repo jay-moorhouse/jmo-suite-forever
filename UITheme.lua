@@ -4,9 +4,51 @@ Suite.Theme = {accent = {0.8, 0.58, 0.15}, text = {0.94, 0.94, 0.92}, muted = {0
 function Suite.AccentText(text)
     text:SetTextColor(0.9, 0.7, 0.28, 1)
 end
-function Suite.PrepareWindow(frame, name)
+local windowPoints = {TOP=true, BOTTOM=true, LEFT=true, RIGHT=true, CENTER=true,
+    TOPLEFT=true, TOPRIGHT=true, BOTTOMLEFT=true, BOTTOMRIGHT=true}
+local function WindowNumber(value)
+    return (not issecretvalue or not issecretvalue(value)) and type(value)=="number" and
+        value==value and value~=math.huge and value~=-math.huge
+end
+function Suite.MakeWindowDraggable(frame, key)
+    frame:SetMovable(true)
+    frame:SetClampedToScreen(true)
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    local positions = JmoSuiteCharDB and JmoSuiteCharDB.windowPositions
+    local saved = type(positions)=="table" and positions[key]
+    if type(saved)=="table" and windowPoints[saved.point] and windowPoints[saved.relativePoint] and
+        WindowNumber(saved.x) and WindowNumber(saved.y) then
+        frame:ClearAllPoints()
+        frame:SetPoint(saved.point, UIParent, saved.relativePoint, saved.x, saved.y)
+    end
+    local function Stop(self)
+        if not self.jmoWindowDragging or InCombatLockdown() then return end
+        self:StopMovingOrSizing()
+        self.jmoWindowDragging = nil
+        local point, _, relativePoint, x, y = self:GetPoint()
+        if not windowPoints[point] or not windowPoints[relativePoint] or
+            not WindowNumber(x) or not WindowNumber(y) then return end
+        JmoSuiteCharDB = JmoSuiteCharDB or {}
+        JmoSuiteCharDB.windowPositions = JmoSuiteCharDB.windowPositions or {}
+        JmoSuiteCharDB.windowPositions[key] = {point=point, relativePoint=relativePoint, x=x, y=y}
+    end
+    frame:SetScript("OnDragStart", function(self)
+        if InCombatLockdown() then return end
+        self.jmoWindowDragging = true
+        self:StartMoving()
+    end)
+    frame:SetScript("OnDragStop", Stop)
+    frame:HookScript("OnHide", Stop)
+    -- Finish an interrupted drag once protected-state changes are allowed again.
+    local events = CreateFrame("Frame")
+    events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    events:SetScript("OnEvent", function() Stop(frame) end)
+end
+function Suite.PrepareWindow(frame, name, customDragging)
     if frame.EnableMouse then frame:EnableMouse(true) end
     if frame.SetClampedToScreen then frame:SetClampedToScreen(true) end
+    if not customDragging then Suite.MakeWindowDraggable(frame, name) end
     UISpecialFrames = UISpecialFrames or {}
     for _, existing in ipairs(UISpecialFrames) do if existing == name then return end end
     UISpecialFrames[#UISpecialFrames + 1] = name

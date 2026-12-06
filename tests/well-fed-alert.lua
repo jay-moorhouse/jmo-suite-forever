@@ -22,6 +22,7 @@ function CreateFrame(_,name)
     frames[#frames+1]=f; return f
 end
 Suite.StylePanel=function() end; Suite.StyleIcon=function() end; Suite.AccentText=function() end
+Suite.MakeWindowDraggable=function(frame) frame.draggable=true end
 Suite.GetSpellName=function(id) assert(id==19705); return "Localized Well Fed" end
 Suite.GetPlayerBuffs=function()
     assert(not combat,"alert read combat auras")
@@ -42,7 +43,7 @@ assert(loadfile(directory.."/WellFedAlert.lua"))("JmoSuite",Suite)
 toggle(true); Flush(); assert(not JmoSuiteWellFedAlert,"existing login buff produced an alert")
 Buff(false); Buff(true)
 local toast=assert(JmoSuiteWellFedAlert)
-assert(toast.shown and toast.alpha==1)
+assert(toast.shown and toast.alpha==1 and toast.draggable)
 toast.scripts.OnUpdate(toast,1.9); assert(toast.alpha==1)
 listener(); Flush(); toast.scripts.OnUpdate(toast,.5)
 assert(toast.alpha<1 and toast.alpha>0,"repeated aura update restarted the alert or skipped fading")

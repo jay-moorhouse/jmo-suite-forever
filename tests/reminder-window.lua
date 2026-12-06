@@ -31,8 +31,9 @@ local function Widget(kind,name,parent,template)
     function f:SetText(t) Write(self); self.text=t end
     function f:SetScale(s) Write(self); self.scale=s end
     function f:SetAttribute(k,v) Write(self); self.attributes[k]=v end
-    function f:Show() Write(self); if not self.shown then self.shown=true; Fire(self,"OnShow") end end
-    function f:Hide() Write(self); if self.shown then self.shown=false; Fire(self,"OnHide") end end
+    function f:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
+    function f:Show() Write(self); local wasVisible=self:IsVisible(); self.shown=true; if not wasVisible and self:IsVisible() then Fire(self,"OnShow") end end
+    function f:Hide() Write(self); local wasVisible=self:IsVisible(); self.shown=false; if wasVisible then Fire(self,"OnHide") end end
     function f:IsShown() return self.shown end
     function f:CreateTexture() return Widget("Texture",nil,self) end
     function f:CreateFontString() return Widget("FontString",nil,self) end
@@ -48,6 +49,10 @@ local function Widget(kind,name,parent,template)
     return f
 end
 env.CreateFrame=Widget; env.UIParent=Widget("Frame"); env.UIParent:SetSize(1280,900)
+env.hooksecurefunc=function(frame,method,callback)
+    local original=assert(frame[method])
+    frame[method]=function(self,...) original(self,...); callback(self,...) end
+end
 env.RegisterStateDriver=function(frame,state,rule) assert(not combat and state=="combat" and rule=="[combat] hide; show"); drivers[frame]=true end
 local Suite={CanChangeRegion=function() return not combat end,SetButtonTooltip=function() end}
 Suite.CreateButton=function(name,parent) return Widget("Button",name,parent) end
@@ -76,9 +81,15 @@ for _,f in ipairs(frames) do
     if f.text=="Snooze all 5m" then assert(not snooze,"duplicate snooze all buttons"); snooze=f end
 end
 assert(snooze and snooze.parent==root,"shared snooze was not outside the scrolling list")
-header.scripts.OnDragStart(); assert(not root.moving,"normal popup could still be dragged")
+header.scripts.OnDragStart(); assert(root.moving,"normal popup could not be dragged")
+header.scripts.OnDragStop()
 assert(scroll.kind=="ScrollFrame" and scroll.child==content)
-cards[2]:Show(); cards[4]:Show()
+cards[2]:Show()
+assert(root.shown and content.height==100 and cards[2]:IsVisible(), "food alone did not reopen the hidden reminder window")
+for _,name in ipairs(env.UISpecialFrames) do assert(name~="JmoSuiteReminderWindow", "passive reminders consumed Escape before the game menu") end
+cards[2]:Hide(); assert(not root.shown, "last reminder did not close the window")
+cards[2]:Show(); assert(root.shown and cards[2]:IsVisible(), "food did not reopen the window a second time")
+cards[4]:Show()
 assert(root.shown and root.width==376 and content.height==206 and scroll.height==206 and not slider.shown)
 assert(cards[2].points[1][5]==0 and cards[4].points[1][5]==-106,"hidden slots left empty rows")
 for _,card in ipairs(cards) do card:Show() end
@@ -94,7 +105,8 @@ root:ClearAllPoints(); root:SetPoint("BOTTOMLEFT",env.UIParent,"BOTTOMLEFT",123,
 header.scripts.OnDragStop()
 assert(not root.moving and env.JmoSuiteCharDB.reminderWindowPosition.x==123)
 done.scripts.OnClick(); assert(not done.shown)
-header.scripts.OnDragStart(); assert(not root.moving,"Done did not lock reminder position")
+header.scripts.OnDragStart(); assert(root.moving,"Done disabled normal header dragging")
+header.scripts.OnDragStop()
 env.UIParent:SetSize(1024,768); Event("DISPLAY_SIZE_CHANGED")
 assert(root.points[1][4]==123 and root.points[1][5]==234,"resize discarded character position")
 -- The engine driver hides the root. Addon callbacks must make no combat writes.
@@ -108,4 +120,4 @@ Suite.OpenReminderWindow(); assert(root.shown and scroll.height==52)
 header.scripts.OnDragStart(); header.scripts.OnDragStop()
 root:Hide(); Event("UI_SCALE_CHANGED"); assert(not root.shown,"closed empty preview reopened")
 for _,f in ipairs(frames) do assert(not f.scripts.OnUpdate) end
-print("PASS: shared reminder scroll hierarchy, single fixed snooze footer, menu-only positioning and Done lock, live resizing, wheel/slider/clamping, character position, secure combat hide and zero combat writes/polling.")
+print("PASS: shared reminder scroll hierarchy, single fixed snooze footer, normal header dragging, live resizing, wheel/slider/clamping, character position, secure combat hide and zero combat writes/polling.")
